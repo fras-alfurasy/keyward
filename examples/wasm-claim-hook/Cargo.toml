@@ -1,0 +1,13 @@
+[package]
+name = "wasm-claim-hook"
+version = "0.1.0"
+edition = "2021"
+description = "Example sandboxed Keyward pre_token_issue Wasm hook injecting custom JWT claims"
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true

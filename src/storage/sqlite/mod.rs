@@ -1,24 +1,25 @@
 use crate::domain::audit::{AuditLogEntry, AuditLogFilter, AuditLogPage};
 use crate::domain::error::DomainError;
+use crate::domain::hook::{HookType, WasmHook};
 use crate::domain::ids::{
-    AuditLogId, BackupCodeId, OAuthClientRecordId, OrgId, PasskeyRecordId, ProjectId,
-    RefreshTokenId, RoleId, SessionId, TokenFamilyId, UserId, WebAuthnChallengeId,
+    AuditLogId, BackupCodeId, FlowId, OAuthClientRecordId, OrgId, PasskeyRecordId, ProjectId,
+    RefreshTokenId, RoleId, SessionId, TokenFamilyId, UserId, WasmHookId, WebAuthnChallengeId,
 };
 use crate::domain::oauth::{
     AuthorizationCode, ClientType, OAuthClient, RefreshToken, SigningAlgorithm, SigningKeyRecord,
 };
 use crate::domain::org::{Organization, Project};
 use crate::domain::rbac::{Role, UserRole};
-use crate::domain::session::Session;
+use crate::domain::session::{AuthFlowRecord, FlowStep, Session};
 use crate::domain::user::{
     User, UserBackupCode, UserCredential, UserPasskey, UserTotp, WebAuthnChallenge,
     WebAuthnFlowType,
 };
 use crate::storage::map_sqlx_error;
 use crate::storage::traits::{
-    AuditLogRepository, AuthCodeRepository, ClientRepository, OrgRepository, PasskeyRepository,
-    ProjectRepository, RefreshTokenRepository, RoleRepository, SessionRepository,
-    SigningKeyRepository, TotpRepository, UserRepository,
+    AuditLogRepository, AuthCodeRepository, AuthFlowRepository, ClientRepository, OrgRepository,
+    PasskeyRepository, ProjectRepository, RefreshTokenRepository, RoleRepository,
+    SessionRepository, SigningKeyRepository, TotpRepository, UserRepository, WasmHookRepository,
 };
 use anyhow::{Context, Result};
 use async_trait::async_trait;
@@ -1708,5 +1709,229 @@ impl TotpRepository for SqliteStorage {
         .await
         .map_err(map_sqlx_error)?;
         Ok(res.rows_affected() > 0)
+    }
+}
+
+#[derive(FromRow)]
+struct WasmHookRow {
+    id: String,
+    org_id: String,
+    name: String,
+    hook_type: String,
+    wasm_bytes: Vec<u8>,
+    enabled: i64,
+    fuel_limit: i64,
+    timeout_ms: i64,
+    created_at: String,
+    updated_at: String,
+}
+
+impl TryFrom<WasmHookRow> for WasmHook {
+    type Error = DomainError;
+
+    fn try_from(r: WasmHookRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: parse_id(&r.id)?,
+            org_id: parse_id(&r.org_id)?,
+            name: r.name,
+            hook_type: HookType::from_str(&r.hook_type)?,
+            wasm_bytes: r.wasm_bytes,
+            enabled: r.enabled != 0,
+            fuel_limit: r.fuel_limit.max(1) as u64,
+            timeout_ms: r.timeout_ms.clamp(1, 5_000) as u32,
+            created_at: parse_dt(&r.created_at)?,
+            updated_at: parse_dt(&r.updated_at)?,
+        })
+    }
+}
+
+#[async_trait]
+impl WasmHookRepository for SqliteStorage {
+    async fn create(&self, hook: &WasmHook) -> Result<(), DomainError> {
+        sqlx::query(
+            "INSERT INTO wasm_hooks (id, org_id, name, hook_type, wasm_bytes, enabled, fuel_limit, timeout_ms, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(hook.id.to_string())
+        .bind(hook.org_id.to_string())
+        .bind(&hook.name)
+        .bind(hook.hook_type.as_str())
+        .bind(&hook.wasm_bytes)
+        .bind(if hook.enabled { 1_i64 } else { 0_i64 })
+        .bind(hook.fuel_limit as i64)
+        .bind(hook.timeout_ms as i64)
+        .bind(fmt_dt(hook.created_at))
+        .bind(fmt_dt(hook.updated_at))
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
+    async fn get_by_id(&self, id: WasmHookId) -> Result<Option<WasmHook>, DomainError> {
+        let row = sqlx::query_as::<_, WasmHookRow>(
+            "SELECT id, org_id, name, hook_type, wasm_bytes, enabled, fuel_limit, timeout_ms, created_at, updated_at
+             FROM wasm_hooks WHERE id = ?",
+        )
+        .bind(id.to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        row.map(TryInto::try_into).transpose()
+    }
+
+    async fn list_by_org(&self, org_id: OrgId) -> Result<Vec<WasmHook>, DomainError> {
+        let rows = sqlx::query_as::<_, WasmHookRow>(
+            "SELECT id, org_id, name, hook_type, wasm_bytes, enabled, fuel_limit, timeout_ms, created_at, updated_at
+             FROM wasm_hooks WHERE org_id = ? ORDER BY created_at ASC",
+        )
+        .bind(org_id.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        rows.into_iter().map(TryInto::try_into).collect()
+    }
+
+    async fn list_enabled_by_org_and_type(
+        &self,
+        org_id: OrgId,
+        hook_type: HookType,
+    ) -> Result<Vec<WasmHook>, DomainError> {
+        let rows = sqlx::query_as::<_, WasmHookRow>(
+            "SELECT id, org_id, name, hook_type, wasm_bytes, enabled, fuel_limit, timeout_ms, created_at, updated_at
+             FROM wasm_hooks WHERE org_id = ? AND hook_type = ? AND enabled = 1 ORDER BY created_at ASC",
+        )
+        .bind(org_id.to_string())
+        .bind(hook_type.as_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        rows.into_iter().map(TryInto::try_into).collect()
+    }
+
+    async fn delete(&self, id: WasmHookId) -> Result<bool, DomainError> {
+        let res = sqlx::query("DELETE FROM wasm_hooks WHERE id = ?")
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx_error)?;
+        Ok(res.rows_affected() > 0)
+    }
+}
+
+#[derive(FromRow)]
+struct AuthFlowRow {
+    id: String,
+    org_id: String,
+    user_id: Option<String>,
+    current_step: String,
+    oauth_params_json: Option<String>,
+    state_json: String,
+    expires_at: String,
+    completed_at: Option<String>,
+    created_at: String,
+    updated_at: String,
+}
+
+impl TryFrom<AuthFlowRow> for AuthFlowRecord {
+    type Error = DomainError;
+
+    fn try_from(r: AuthFlowRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: parse_id(&r.id)?,
+            org_id: parse_id(&r.org_id)?,
+            user_id: r.user_id.as_deref().map(parse_id).transpose()?,
+            current_step: FlowStep::from_str(&r.current_step)?,
+            oauth_params_json: r
+                .oauth_params_json
+                .as_deref()
+                .map(|s| {
+                    serde_json::from_str(s)
+                        .map_err(|e| DomainError::Storage(format!("invalid oauth_params_json: {e}")))
+                })
+                .transpose()?,
+            state_json: serde_json::from_str(&r.state_json)
+                .map_err(|e| DomainError::Storage(format!("invalid flow state_json: {e}")))?,
+            expires_at: parse_dt(&r.expires_at)?,
+            completed_at: r.completed_at.as_deref().map(parse_dt).transpose()?,
+            created_at: parse_dt(&r.created_at)?,
+            updated_at: parse_dt(&r.updated_at)?,
+        })
+    }
+}
+
+#[async_trait]
+impl AuthFlowRepository for SqliteStorage {
+    async fn create(&self, flow: &AuthFlowRecord) -> Result<(), DomainError> {
+        let oauth_str = flow
+            .oauth_params_json
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+        let state_str = serde_json::to_string(&flow.state_json)
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+
+        sqlx::query(
+            "INSERT INTO auth_flows (id, org_id, user_id, current_step, oauth_params_json, state_json, expires_at, completed_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(flow.id.to_string())
+        .bind(flow.org_id.to_string())
+        .bind(flow.user_id.map(|id| id.to_string()))
+        .bind(flow.current_step.as_str())
+        .bind(oauth_str)
+        .bind(state_str)
+        .bind(fmt_dt(flow.expires_at))
+        .bind(flow.completed_at.map(fmt_dt))
+        .bind(fmt_dt(flow.created_at))
+        .bind(fmt_dt(flow.updated_at))
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
+    async fn get_by_id(&self, id: FlowId) -> Result<Option<AuthFlowRecord>, DomainError> {
+        let row = sqlx::query_as::<_, AuthFlowRow>(
+            "SELECT id, org_id, user_id, current_step, oauth_params_json, state_json, expires_at, completed_at, created_at, updated_at
+             FROM auth_flows WHERE id = ?",
+        )
+        .bind(id.to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        row.map(TryInto::try_into).transpose()
+    }
+
+    async fn update(&self, flow: &AuthFlowRecord) -> Result<(), DomainError> {
+        let oauth_str = flow
+            .oauth_params_json
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+        let state_str = serde_json::to_string(&flow.state_json)
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+
+        let res = sqlx::query(
+            "UPDATE auth_flows
+             SET user_id = ?, current_step = ?, oauth_params_json = ?, state_json = ?, completed_at = ?, updated_at = ?
+             WHERE id = ?",
+        )
+        .bind(flow.user_id.map(|id| id.to_string()))
+        .bind(flow.current_step.as_str())
+        .bind(oauth_str)
+        .bind(state_str)
+        .bind(flow.completed_at.map(fmt_dt))
+        .bind(fmt_dt(flow.updated_at))
+        .bind(flow.id.to_string())
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        if res.rows_affected() == 0 {
+            return Err(DomainError::NotFound(format!("flow '{}' not found", flow.id)));
+        }
+        Ok(())
     }
 }

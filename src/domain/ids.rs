@@ -69,3 +69,5 @@ define_id!(AuditLogId);
 define_id!(PasskeyRecordId);
 define_id!(WebAuthnChallengeId);
 define_id!(BackupCodeId);
+define_id!(WasmHookId);
+define_id!(FlowId);

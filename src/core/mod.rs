@@ -1,20 +1,24 @@
 pub mod audit;
 pub mod auth;
 pub mod crypto;
+pub mod flow;
 pub mod gitops;
 pub mod keys;
 pub mod oidc;
 pub mod passkey;
 pub mod totp;
+pub mod wasm;
 
 use crate::config::AppConfig;
 use crate::core::audit::AuditService;
 use crate::core::auth::AuthService;
+use crate::core::flow::FlowService;
 use crate::core::gitops::GitOpsService;
 use crate::core::keys::KeyManager;
 use crate::core::oidc::OidcService;
 use crate::core::passkey::PasskeyService;
 use crate::core::totp::TotpService;
+use crate::core::wasm::WasmRunner;
 use crate::storage::Storage;
 use anyhow::Result;
 use std::sync::Arc;
@@ -25,30 +29,34 @@ pub struct CoreServices {
     pub storage: Storage,
     pub keys: Arc<KeyManager>,
     pub audit: AuditService,
+    pub wasm: WasmRunner,
     pub auth: AuthService,
     pub oidc: OidcService,
     pub passkeys: PasskeyService,
     pub totp: TotpService,
     pub gitops: GitOpsService,
+    pub flows: FlowService,
 }
 
 impl CoreServices {
     pub async fn initialize(config: AppConfig, storage: Storage) -> Result<Self> {
         let config = Arc::new(config);
         let audit = AuditService::new(storage.audit_logs.clone());
+        let wasm = WasmRunner::new(storage.wasm_hooks.clone(), audit.clone())?;
         let keys = Arc::new(
-            KeyManager::initialize(
-                &config,
-                storage.signing_keys.clone(),
-                audit.clone(),
-            )
-            .await?,
+            KeyManager::initialize(&config, storage.signing_keys.clone(), audit.clone()).await?,
         );
-        let auth = AuthService::new(config.clone(), storage.clone(), audit.clone());
+        let auth = AuthService::new(
+            config.clone(),
+            storage.clone(),
+            wasm.clone(),
+            audit.clone(),
+        );
         let oidc = OidcService::new(
             config.clone(),
             storage.clone(),
             keys.clone(),
+            wasm.clone(),
             audit.clone(),
         );
         let passkeys = PasskeyService::new(
@@ -59,17 +67,28 @@ impl CoreServices {
         );
         let totp = TotpService::new(storage.clone(), audit.clone());
         let gitops = GitOpsService::new(storage.clone(), audit.clone());
+        let flows = FlowService::new(
+            storage.clone(),
+            auth.clone(),
+            oidc.clone(),
+            passkeys.clone(),
+            totp.clone(),
+            wasm.clone(),
+            audit.clone(),
+        );
 
         Ok(Self {
             config,
             storage,
             keys,
             audit,
+            wasm,
             auth,
             oidc,
             passkeys,
             totp,
             gitops,
+            flows,
         })
     }
 }

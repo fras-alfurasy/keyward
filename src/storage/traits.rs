@@ -1,13 +1,14 @@
 use crate::domain::audit::{AuditLogEntry, AuditLogFilter, AuditLogPage};
 use crate::domain::error::DomainError;
+use crate::domain::hook::{HookType, WasmHook};
 use crate::domain::ids::{
-    BackupCodeId, OAuthClientRecordId, OrgId, PasskeyRecordId, ProjectId, RefreshTokenId, RoleId,
-    SessionId, TokenFamilyId, UserId, WebAuthnChallengeId,
+    BackupCodeId, FlowId, OAuthClientRecordId, OrgId, PasskeyRecordId, ProjectId, RefreshTokenId,
+    RoleId, SessionId, TokenFamilyId, UserId, WasmHookId, WebAuthnChallengeId,
 };
 use crate::domain::oauth::{AuthorizationCode, OAuthClient, RefreshToken, SigningKeyRecord};
 use crate::domain::org::{Organization, Project};
 use crate::domain::rbac::{Role, UserRole};
-use crate::domain::session::Session;
+use crate::domain::session::{AuthFlowRecord, Session};
 use crate::domain::user::{
     User, UserBackupCode, UserCredential, UserPasskey, UserTotp, WebAuthnChallenge,
 };
@@ -204,4 +205,24 @@ pub trait TotpRepository: Send + Sync {
         id: BackupCodeId,
         used_at: DateTime<Utc>,
     ) -> Result<bool, DomainError>;
+}
+
+#[async_trait]
+pub trait WasmHookRepository: Send + Sync {
+    async fn create(&self, hook: &WasmHook) -> Result<(), DomainError>;
+    async fn get_by_id(&self, id: WasmHookId) -> Result<Option<WasmHook>, DomainError>;
+    async fn list_by_org(&self, org_id: OrgId) -> Result<Vec<WasmHook>, DomainError>;
+    async fn list_enabled_by_org_and_type(
+        &self,
+        org_id: OrgId,
+        hook_type: HookType,
+    ) -> Result<Vec<WasmHook>, DomainError>;
+    async fn delete(&self, id: WasmHookId) -> Result<bool, DomainError>;
+}
+
+#[async_trait]
+pub trait AuthFlowRepository: Send + Sync {
+    async fn create(&self, flow: &AuthFlowRecord) -> Result<(), DomainError>;
+    async fn get_by_id(&self, id: FlowId) -> Result<Option<AuthFlowRecord>, DomainError>;
+    async fn update(&self, flow: &AuthFlowRecord) -> Result<(), DomainError>;
 }

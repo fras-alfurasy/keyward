@@ -3,6 +3,7 @@ use crate::core::audit::AuditService;
 use crate::core::crypto::{
     constant_time_eq, generate_random_token, hash_secret, sha256_b64url, verify_secret,
 };
+use crate::core::wasm::WasmRunner;
 use crate::domain::audit::AuditLogEntry;
 use crate::domain::error::DomainError;
 use crate::domain::ids::{OrgId, SessionId};
@@ -17,6 +18,7 @@ use std::sync::Arc;
 pub struct AuthService {
     config: Arc<AppConfig>,
     storage: Storage,
+    wasm: WasmRunner,
     audit: AuditService,
 }
 
@@ -36,10 +38,16 @@ pub struct LoginOutput {
 }
 
 impl AuthService {
-    pub fn new(config: Arc<AppConfig>, storage: Storage, audit: AuditService) -> Self {
+    pub fn new(
+        config: Arc<AppConfig>,
+        storage: Storage,
+        wasm: WasmRunner,
+        audit: AuditService,
+    ) -> Self {
         Self {
             config,
             storage,
+            wasm,
             audit,
         }
     }
@@ -133,6 +141,21 @@ impl AuthService {
                 .await;
             return Err(DomainError::Unauthorized("invalid credentials".to_string()));
         }
+
+        self.wasm
+            .run_post_login(
+                user.org_id,
+                json!({
+                    "org_id": user.org_id,
+                    "user_id": user.id,
+                    "email": user.email,
+                    "username": user.username,
+                    "method": "password",
+                    "ip_address": ctx.ip_address,
+                    "user_agent": ctx.user_agent,
+                }),
+            )
+            .await?;
 
         self.create_session_for_user(user, "password", ctx).await
     }

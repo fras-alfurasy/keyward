@@ -4,7 +4,7 @@ use crate::api::middleware::{
     extract_session_cookie,
 };
 use crate::core::crypto::constant_time_eq;
-use crate::core::oidc::AuthorizeParams;
+use crate::core::oidc::{AuthorizeParams, GRANT_TYPE_TOKEN_EXCHANGE};
 use crate::core::CoreServices;
 use crate::domain::error::DomainError;
 use axum::extract::{Form, Query, State};
@@ -170,6 +170,12 @@ pub struct TokenRequestForm {
     pub scope: Option<String>,
     pub client_id: Option<String>,
     pub client_secret: Option<String>,
+    // RFC 8693 Token Exchange parameters
+    pub subject_token: Option<String>,
+    pub subject_token_type: Option<String>,
+    pub requested_token_type: Option<String>,
+    pub audience: Option<String>,
+    pub resource: Option<String>,
 }
 
 pub async fn token(
@@ -215,6 +221,30 @@ pub async fn token(
             })?;
             core.oidc
                 .refresh_token_grant(&client, rt, form.scope.as_deref(), meta)
+                .await?
+        }
+        GRANT_TYPE_TOKEN_EXCHANGE => {
+            let subject_token = form.subject_token.as_deref().ok_or_else(|| {
+                DomainError::InvalidRequest(
+                    "missing required parameter 'subject_token'".to_string(),
+                )
+            })?;
+            let subject_token_type = form.subject_token_type.as_deref().ok_or_else(|| {
+                DomainError::InvalidRequest(
+                    "missing required parameter 'subject_token_type'".to_string(),
+                )
+            })?;
+            let audience = form.audience.as_deref().or(form.resource.as_deref());
+            core.oidc
+                .token_exchange_grant(
+                    &client,
+                    subject_token,
+                    subject_token_type,
+                    form.requested_token_type.as_deref(),
+                    form.scope.as_deref(),
+                    audience,
+                    meta,
+                )
                 .await?
         }
         other => {

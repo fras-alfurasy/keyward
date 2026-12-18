@@ -1,5 +1,6 @@
 pub mod audit;
 pub mod error;
+pub mod hook;
 pub mod ids;
 pub mod oauth;
 pub mod org;

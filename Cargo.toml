@@ -53,6 +53,10 @@ uuid = { version = "1", features = ["v4", "v7", "serde"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
+# Sandboxed WebAssembly Hooks (no WASI / filesystem / network)
+wasmtime = { version = "29", default-features = false, features = ["cranelift", "runtime"] }
+
 [dev-dependencies]
 http-body-util = "0.1"
 tempfile = "3"
+wat = "1"

@@ -1,6 +1,7 @@
 pub mod admin;
 pub mod auth;
 pub mod error;
+pub mod flows;
 pub mod middleware;
 pub mod oauth;
 
@@ -62,6 +63,15 @@ pub fn build_router(core: CoreServices) -> Router {
             "/api/v1/orgs/{org_id}/audit-logs",
             get(admin::list_org_audit_logs),
         )
+        .route(
+            "/api/v1/orgs/{org_id}/hooks",
+            post(admin::create_wasm_hook).get(admin::list_wasm_hooks),
+        )
+        .route("/api/v1/hooks/{hook_id}", delete(admin::delete_wasm_hook))
+        // Headless-First Auth Flow State Machine API
+        .route("/api/v1/flows/start", post(flows::start_flow))
+        .route("/api/v1/flows/{flow_id}", get(flows::get_flow))
+        .route("/api/v1/flows/{flow_id}/submit", post(flows::submit_flow))
         .route(
             "/api/v1/orgs/{org_id}/projects",
             post(admin::create_project).get(admin::list_projects),

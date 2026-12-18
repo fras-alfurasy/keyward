@@ -4,6 +4,7 @@ use crate::core::crypto::{
     generate_random_token, sha256_b64url, validate_pkce_challenge, verify_pkce_s256, verify_secret,
 };
 use crate::core::keys::KeyManager;
+use crate::core::wasm::WasmRunner;
 use crate::domain::audit::AuditLogEntry;
 use crate::domain::error::DomainError;
 use crate::domain::ids::{OrgId, RefreshTokenId, TokenFamilyId, UserId};
@@ -11,16 +12,21 @@ use crate::domain::oauth::{AuthorizationCode, ClientType, OAuthClient, RefreshTo
 use crate::storage::Storage;
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use url::Url;
 use uuid::Uuid;
+
+pub const GRANT_TYPE_TOKEN_EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
+pub const TOKEN_TYPE_ACCESS_TOKEN: &str = "urn:ietf:params:oauth:token-type:access_token";
+pub const TOKEN_TYPE_JWT: &str = "urn:ietf:params:oauth:token-type:jwt";
 
 #[derive(Clone)]
 pub struct OidcService {
     config: Arc<AppConfig>,
     storage: Storage,
     keys: Arc<KeyManager>,
+    wasm: WasmRunner,
     audit: AuditService,
 }
 
@@ -42,7 +48,7 @@ pub struct AuthorizeParams {
     pub code_challenge_method: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ValidatedAuthorizeRequest {
     pub client_id: String,
     pub client_name: String,
@@ -53,6 +59,16 @@ pub struct ValidatedAuthorizeRequest {
     pub nonce: Option<String>,
     pub code_challenge: String,
     pub code_challenge_method: String,
+}
+
+/// RFC 8693 §4.1 Actor (`act`) claim representing delegated machine/AI agent identity.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ActorClaim {
+    pub sub: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub act: Option<Box<ActorClaim>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,6 +85,10 @@ pub struct AccessTokenClaims {
     pub token_use: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub act: Option<ActorClaim>,
+    #[serde(flatten, default)]
+    pub extra: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,6 +112,8 @@ pub struct IdTokenClaims {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<String>,
+    #[serde(flatten, default)]
+    pub extra: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -100,6 +122,8 @@ pub struct TokenResponse {
     pub token_type: &'static str,
     pub expires_in: u64,
     pub scope: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issued_token_type: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refresh_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -141,6 +165,8 @@ pub struct IntrospectResponse {
     pub token_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub org_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub act: Option<ActorClaim>,
 }
 
 impl OidcService {
@@ -148,12 +174,14 @@ impl OidcService {
         config: Arc<AppConfig>,
         storage: Storage,
         keys: Arc<KeyManager>,
+        wasm: WasmRunner,
         audit: AuditService,
     ) -> Self {
         Self {
             config,
             storage,
             keys,
+            wasm,
             audit,
         }
     }
@@ -173,7 +201,8 @@ impl OidcService {
             "grant_types_supported": [
                 "authorization_code",
                 "client_credentials",
-                "refresh_token"
+                "refresh_token",
+                GRANT_TYPE_TOKEN_EXCHANGE
             ],
             "subject_types_supported": ["public"],
             "id_token_signing_alg_values_supported": algs,
@@ -435,13 +464,36 @@ impl OidcService {
             .collect::<Vec<_>>();
 
         let scopes = parse_scope_list(Some(&code.scope));
+        let custom_claims = self
+            .wasm
+            .run_pre_token_issue(
+                client.org_id,
+                json!({
+                    "org_id": client.org_id,
+                    "user_id": user.id,
+                    "client_id": client.client_id,
+                    "scope": code.scope,
+                    "roles": roles,
+                    "grant_type": "authorization_code",
+                }),
+            )
+            .await?;
+
         let access_token = self
-            .issue_user_access_token(&user.id.to_string(), client, &code.scope, roles.clone())
+            .issue_user_access_token(
+                &user.id.to_string(),
+                client,
+                None,
+                &code.scope,
+                roles.clone(),
+                None,
+                custom_claims.clone(),
+            )
             .await?;
 
         let id_token = if scopes.iter().any(|s| s == "openid") {
             Some(
-                self.issue_id_token(&user, client, &scopes, code.nonce.clone(), roles)
+                self.issue_id_token(&user, client, &scopes, code.nonce.clone(), roles, custom_claims)
                     .await?,
             )
         } else {
@@ -490,6 +542,7 @@ impl OidcService {
             token_type: "Bearer",
             expires_in: self.config.tokens.access_token_ttl_secs,
             scope: code.scope,
+            issued_token_type: None,
             refresh_token,
             id_token,
         })
@@ -516,8 +569,31 @@ impl OidcService {
         let validated = client.validate_scopes(&requested)?;
         let scope_str = validated.join(" ");
 
+        let custom_claims = self
+            .wasm
+            .run_pre_token_issue(
+                client.org_id,
+                json!({
+                    "org_id": client.org_id,
+                    "user_id": serde_json::Value::Null,
+                    "client_id": client.client_id,
+                    "scope": scope_str,
+                    "roles": [],
+                    "grant_type": "client_credentials",
+                }),
+            )
+            .await?;
+
         let access_token = self
-            .issue_user_access_token(&client.client_id, client, &scope_str, Vec::new())
+            .issue_user_access_token(
+                &client.client_id,
+                client,
+                None,
+                &scope_str,
+                Vec::new(),
+                None,
+                custom_claims,
+            )
             .await?;
 
         self.audit
@@ -541,6 +617,158 @@ impl OidcService {
             token_type: "Bearer",
             expires_in: self.config.tokens.access_token_ttl_secs,
             scope: scope_str,
+            issued_token_type: None,
+            refresh_token: None,
+            id_token: None,
+        })
+    }
+
+    /// RFC 8693 OAuth 2.0 Token Exchange for AI Agent & Machine Delegation.
+    /// Preserves the human `sub`, embeds the `act` (actor) delegation chain,
+    /// enforces strict scope intersection (zero privilege escalation), and logs
+    /// the full delegation chain in `audit_logs`.
+    pub async fn token_exchange_grant(
+        &self,
+        agent_client: &OAuthClient,
+        subject_token: &str,
+        subject_token_type: &str,
+        requested_token_type: Option<&str>,
+        requested_scope: Option<&str>,
+        audience: Option<&str>,
+        meta: RequestMeta,
+    ) -> Result<TokenResponse, DomainError> {
+        if agent_client.client_type != ClientType::Confidential {
+            return Err(DomainError::UnauthorizedClient(
+                "token-exchange grant requires a confidential client".to_string(),
+            ));
+        }
+        if !agent_client.supports_grant(GRANT_TYPE_TOKEN_EXCHANGE) {
+            return Err(DomainError::UnauthorizedClient(
+                "client is not authorized for RFC 8693 token-exchange grant".to_string(),
+            ));
+        }
+
+        if !matches!(
+            subject_token_type,
+            TOKEN_TYPE_ACCESS_TOKEN | TOKEN_TYPE_JWT
+        ) {
+            return Err(DomainError::InvalidRequest(format!(
+                "unsupported subject_token_type '{subject_token_type}'"
+            )));
+        }
+
+        if let Some(req_tt) = requested_token_type {
+            if !matches!(req_tt, TOKEN_TYPE_ACCESS_TOKEN | TOKEN_TYPE_JWT) {
+                return Err(DomainError::InvalidRequest(format!(
+                    "unsupported requested_token_type '{req_tt}'"
+                )));
+            }
+        }
+
+        let subject_claims = self
+            .verify_access_token(subject_token)
+            .await
+            .map_err(|_| DomainError::InvalidGrant("invalid or expired subject_token".to_string()))?;
+
+        if subject_claims.org_id != agent_client.org_id.to_string() {
+            return Err(DomainError::InvalidGrant(
+                "subject_token does not belong to the agent's organization".to_string(),
+            ));
+        }
+
+        // Compute strict intersection of subject's scopes and agent's allowed scopes
+        let subject_scopes = parse_scope_list(Some(&subject_claims.scope));
+        let max_delegatable: Vec<String> = subject_scopes
+            .iter()
+            .filter(|s| agent_client.allowed_scopes.iter().any(|allowed| allowed == *s))
+            .cloned()
+            .collect();
+
+        let delegated_scopes = if let Some(req_scope_str) = requested_scope {
+            let req = parse_scope_list(Some(req_scope_str));
+            if req.is_empty() {
+                max_delegatable
+            } else {
+                for scope in &req {
+                    if !max_delegatable.iter().any(|allowed| allowed == scope) {
+                        return Err(DomainError::InvalidScope(format!(
+                            "scope '{scope}' is not permitted by the intersection of subject and agent scopes"
+                        )));
+                    }
+                }
+                req
+            }
+        } else {
+            max_delegatable
+        };
+
+        if delegated_scopes.is_empty() {
+            return Err(DomainError::InvalidScope(
+                "no overlapping scopes available for delegation".to_string(),
+            ));
+        }
+
+        let delegated_scope_str = delegated_scopes.join(" ");
+        let actor_claim = ActorClaim {
+            sub: agent_client.client_id.clone(),
+            scope: Some(delegated_scope_str.clone()),
+            act: subject_claims.act.clone().map(Box::new),
+        };
+
+        let custom_claims = self
+            .wasm
+            .run_pre_token_issue(
+                agent_client.org_id,
+                json!({
+                    "org_id": agent_client.org_id,
+                    "user_id": subject_claims.sub,
+                    "client_id": agent_client.client_id,
+                    "scope": delegated_scope_str,
+                    "roles": subject_claims.roles,
+                    "grant_type": GRANT_TYPE_TOKEN_EXCHANGE,
+                    "act": actor_claim,
+                }),
+            )
+            .await?;
+
+        let access_token = self
+            .issue_user_access_token(
+                &subject_claims.sub,
+                agent_client,
+                audience,
+                &delegated_scope_str,
+                subject_claims.roles.clone(),
+                Some(actor_claim.clone()),
+                custom_claims,
+            )
+            .await?;
+
+        self.audit
+            .record(
+                AuditLogEntry::new(
+                    Some(agent_client.org_id),
+                    Some(agent_client.client_id.clone()),
+                    "oauth.token_exchanged",
+                    json!({
+                        "sub": subject_claims.sub,
+                        "act": actor_claim,
+                        "subject_client_id": subject_claims.client_id,
+                        "agent_client_id": agent_client.client_id,
+                        "subject_scopes": subject_scopes,
+                        "delegated_scopes": delegated_scopes,
+                        "audience": audience.unwrap_or(&agent_client.client_id),
+                    }),
+                )
+                .with_request_context(meta.ip_address, meta.user_agent),
+            )
+            .await;
+
+        Ok(TokenResponse {
+            access_token,
+            token_type: "Bearer",
+            expires_in: self.config.tokens.access_token_ttl_secs,
+            scope: delegated_scope_str,
+            issued_token_type: Some(TOKEN_TYPE_ACCESS_TOKEN),
             refresh_token: None,
             id_token: None,
         })
@@ -700,13 +928,36 @@ impl OidcService {
             .map(|r| r.name)
             .collect::<Vec<_>>();
 
+        let custom_claims = self
+            .wasm
+            .run_pre_token_issue(
+                client.org_id,
+                json!({
+                    "org_id": client.org_id,
+                    "user_id": user.id,
+                    "client_id": client.client_id,
+                    "scope": scope_str,
+                    "roles": roles,
+                    "grant_type": "refresh_token",
+                }),
+            )
+            .await?;
+
         let access_token = self
-            .issue_user_access_token(&user.id.to_string(), client, &scope_str, roles.clone())
+            .issue_user_access_token(
+                &user.id.to_string(),
+                client,
+                None,
+                &scope_str,
+                roles.clone(),
+                None,
+                custom_claims.clone(),
+            )
             .await?;
 
         let id_token = if effective_scopes.iter().any(|s| s == "openid") {
             Some(
-                self.issue_id_token(&user, client, &effective_scopes, None, roles)
+                self.issue_id_token(&user, client, &effective_scopes, None, roles, custom_claims)
                     .await?,
             )
         } else {
@@ -734,6 +985,7 @@ impl OidcService {
             token_type: "Bearer",
             expires_in: self.config.tokens.access_token_ttl_secs,
             scope: scope_str,
+            issued_token_type: None,
             refresh_token: Some(new_raw_rt),
             id_token,
         })
@@ -793,6 +1045,7 @@ impl OidcService {
                     iat: Some(claims.iat),
                     token_type: Some("Bearer".to_string()),
                     org_id: Some(claims.org_id),
+                    act: claims.act,
                 });
             }
         }
@@ -811,6 +1064,7 @@ impl OidcService {
                     iat: Some(rt.created_at.timestamp()),
                     token_type: Some("refresh_token".to_string()),
                     org_id: Some(rt.org_id.to_string()),
+                    act: None,
                 });
             }
         }
@@ -825,6 +1079,7 @@ impl OidcService {
             iat: None,
             token_type: None,
             org_id: None,
+            act: None,
         })
     }
 
@@ -892,19 +1147,23 @@ impl OidcService {
         Ok(claims)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn issue_user_access_token(
         &self,
         sub: &str,
         client: &OAuthClient,
+        audience: Option<&str>,
         scope: &str,
         roles: Vec<String>,
+        act: Option<ActorClaim>,
+        extra: Map<String, Value>,
     ) -> Result<String, DomainError> {
         let now = Utc::now();
         let exp = now + Duration::seconds(self.config.tokens.access_token_ttl_secs as i64);
         let claims = AccessTokenClaims {
             iss: self.config.issuer(),
             sub: sub.to_string(),
-            aud: client.client_id.clone(),
+            aud: audience.unwrap_or(&client.client_id).to_string(),
             exp: exp.timestamp(),
             iat: now.timestamp(),
             jti: Uuid::now_v7().to_string(),
@@ -913,6 +1172,8 @@ impl OidcService {
             scope: scope.to_string(),
             token_use: "access".to_string(),
             roles,
+            act,
+            extra,
         };
         self.keys.sign_jwt(&claims).await
     }
@@ -924,6 +1185,7 @@ impl OidcService {
         scopes: &[String],
         nonce: Option<String>,
         roles: Vec<String>,
+        extra: Map<String, Value>,
     ) -> Result<String, DomainError> {
         let now = Utc::now();
         let exp = now + Duration::seconds(self.config.tokens.id_token_ttl_secs as i64);
@@ -948,6 +1210,7 @@ impl OidcService {
                 None
             },
             roles,
+            extra,
         };
         self.keys.sign_jwt(&claims).await
     }

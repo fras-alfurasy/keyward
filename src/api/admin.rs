@@ -1,10 +1,12 @@
 use crate::api::error::ApiError;
 use crate::api::middleware::{extract_request_meta, AdminPrincipal};
 use crate::core::crypto::{generate_random_token, hash_secret};
+use crate::core::wasm::{DEFAULT_FUEL_LIMIT, DEFAULT_TIMEOUT_MS};
 use crate::core::CoreServices;
 use crate::domain::audit::{AuditLogEntry, AuditLogFilter, AuditLogPage};
 use crate::domain::error::DomainError;
-use crate::domain::ids::{OAuthClientRecordId, OrgId, ProjectId, RoleId, UserId};
+use crate::domain::hook::{HookType, WasmHook};
+use crate::domain::ids::{OAuthClientRecordId, OrgId, ProjectId, RoleId, UserId, WasmHookId};
 use crate::domain::oauth::{ClientType, OAuthClient};
 use crate::domain::org::{Organization, Project};
 use crate::domain::rbac::{Role, UserRole};
@@ -12,6 +14,8 @@ use crate::domain::user::{User, UserCredential};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -316,6 +320,19 @@ pub async fn create_user(
                 json!({ "user_id": user.id, "email": user.email }),
             )
             .with_request_context(meta.ip_address, meta.user_agent),
+        )
+        .await;
+
+    core.wasm
+        .run_on_user_created(
+            org_id,
+            json!({
+                "org_id": org_id,
+                "user_id": user.id,
+                "email": user.email,
+                "username": user.username,
+                "display_name": user.display_name,
+            }),
         )
         .await;
 
@@ -791,4 +808,116 @@ pub async fn list_org_audit_logs(
     };
     let page = core.storage.audit_logs.query(&filter).await?;
     Ok(Json(page))
+}
+
+// ---- Sandboxed Wasm Hooks ----
+
+#[derive(Debug, Deserialize)]
+pub struct CreateWasmHookRequest {
+    pub name: String,
+    pub hook_type: HookType,
+    /// Base64-encoded `.wasm` binary bytes.
+    pub wasm_base64: String,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+    pub fuel_limit: Option<u64>,
+    pub timeout_ms: Option<u32>,
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+pub async fn create_wasm_hook(
+    State(core): State<CoreServices>,
+    principal: AdminPrincipal,
+    headers: HeaderMap,
+    Path(org_id): Path<OrgId>,
+    Json(req): Json<CreateWasmHookRequest>,
+) -> Result<(StatusCode, Json<WasmHook>), ApiError> {
+    if req.name.trim().is_empty() {
+        return Err(ApiError(DomainError::InvalidRequest(
+            "hook name is required".to_string(),
+        )));
+    }
+    let wasm_bytes = STANDARD
+        .decode(req.wasm_base64.trim())
+        .map_err(|e| DomainError::InvalidRequest(format!("invalid wasm_base64: {e}")))?;
+
+    core.wasm.validate_module(&wasm_bytes)?;
+
+    let now = Utc::now();
+    let hook = WasmHook {
+        id: WasmHookId::new(),
+        org_id,
+        name: req.name.trim().to_string(),
+        hook_type: req.hook_type,
+        wasm_bytes,
+        enabled: req.enabled,
+        fuel_limit: req.fuel_limit.unwrap_or(DEFAULT_FUEL_LIMIT).clamp(1_000, 50_000_000),
+        timeout_ms: req.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).clamp(5, 1_000),
+        created_at: now,
+        updated_at: now,
+    };
+
+    core.storage.wasm_hooks.create(&hook).await?;
+
+    let meta = extract_request_meta(&headers);
+    core.audit
+        .record(
+            AuditLogEntry::new(
+                Some(org_id),
+                Some(principal.actor_id),
+                "wasm_hook.created",
+                json!({
+                    "hook_id": hook.id,
+                    "name": hook.name,
+                    "hook_type": hook.hook_type.as_str(),
+                    "fuel_limit": hook.fuel_limit,
+                    "timeout_ms": hook.timeout_ms,
+                }),
+            )
+            .with_request_context(meta.ip_address, meta.user_agent),
+        )
+        .await;
+
+    Ok((StatusCode::CREATED, Json(hook)))
+}
+
+pub async fn list_wasm_hooks(
+    State(core): State<CoreServices>,
+    _principal: AdminPrincipal,
+    Path(org_id): Path<OrgId>,
+) -> Result<Json<Vec<WasmHook>>, ApiError> {
+    Ok(Json(core.storage.wasm_hooks.list_by_org(org_id).await?))
+}
+
+pub async fn delete_wasm_hook(
+    State(core): State<CoreServices>,
+    principal: AdminPrincipal,
+    headers: HeaderMap,
+    Path(hook_id): Path<WasmHookId>,
+) -> Result<StatusCode, ApiError> {
+    let existing = core.storage.wasm_hooks.get_by_id(hook_id).await?;
+    let deleted = core.storage.wasm_hooks.delete(hook_id).await?;
+    if !deleted {
+        return Err(ApiError(DomainError::NotFound(format!(
+            "wasm hook '{hook_id}' not found"
+        ))));
+    }
+    if let Some(hook) = existing {
+        let meta = extract_request_meta(&headers);
+        core.audit
+            .record(
+                AuditLogEntry::new(
+                    Some(hook.org_id),
+                    Some(principal.actor_id),
+                    "wasm_hook.deleted",
+                    json!({ "hook_id": hook.id, "name": hook.name }),
+                )
+                .with_request_context(meta.ip_address, meta.user_agent),
+            )
+            .await;
+    }
+    Ok(StatusCode::NO_CONTENT)
 }

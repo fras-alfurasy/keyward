@@ -7,9 +7,9 @@ pub mod sqlite;
 
 use crate::domain::error::DomainError;
 use crate::storage::traits::{
-    AuditLogRepository, AuthCodeRepository, ClientRepository, OrgRepository, PasskeyRepository,
-    ProjectRepository, RefreshTokenRepository, RoleRepository, SessionRepository,
-    SigningKeyRepository, TotpRepository, UserRepository,
+    AuditLogRepository, AuthCodeRepository, AuthFlowRepository, ClientRepository, OrgRepository,
+    PasskeyRepository, ProjectRepository, RefreshTokenRepository, RoleRepository,
+    SessionRepository, SigningKeyRepository, TotpRepository, UserRepository, WasmHookRepository,
 };
 use anyhow::{bail, Result};
 use std::sync::Arc;
@@ -28,6 +28,8 @@ pub struct Storage {
     pub audit_logs: Arc<dyn AuditLogRepository>,
     pub passkeys: Arc<dyn PasskeyRepository>,
     pub totp: Arc<dyn TotpRepository>,
+    pub wasm_hooks: Arc<dyn WasmHookRepository>,
+    pub auth_flows: Arc<dyn AuthFlowRepository>,
 }
 
 impl Storage {
@@ -67,6 +69,8 @@ impl Storage {
             + AuditLogRepository
             + PasskeyRepository
             + TotpRepository
+            + WasmHookRepository
+            + AuthFlowRepository
             + 'static,
     {
         Self {
@@ -81,7 +85,9 @@ impl Storage {
             signing_keys: backend.clone(),
             audit_logs: backend.clone(),
             passkeys: backend.clone(),
-            totp: backend,
+            totp: backend.clone(),
+            wasm_hooks: backend.clone(),
+            auth_flows: backend,
         }
     }
 }
