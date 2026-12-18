@@ -1,0 +1,301 @@
+#![cfg(feature = "sqlite")]
+
+use axum::body::Body;
+use axum::http::{header, Method, Request, StatusCode};
+use axum::Router;
+use http_body_util::BodyExt;
+use keyward::api::build_router;
+use keyward::config::{AppConfig, RateLimitConfig};
+use keyward::core::CoreServices;
+use keyward::storage::sqlite::SqliteStorage;
+use keyward::storage::Storage;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use tower::ServiceExt;
+use url::Url;
+
+const ADMIN_KEY: &str = "phase4-admin-secret-key";
+
+async fn setup_app(rate_limit: RateLimitConfig) -> Router {
+    let mut cfg = AppConfig::default();
+    cfg.database_url = "sqlite::memory:".to_string();
+    cfg.issuer_url = Url::parse("https://idp.acme.test").unwrap();
+    cfg.admin_api_key = Some(ADMIN_KEY.to_string());
+    cfg.rate_limit = rate_limit;
+
+    let sqlite = Arc::new(
+        SqliteStorage::connect_and_migrate(&cfg.database_url)
+            .await
+            .expect("sqlite init"),
+    );
+    let storage = Storage::from_backend(sqlite);
+    let core = CoreServices::initialize(cfg, storage)
+        .await
+        .expect("core init");
+    build_router(core)
+}
+
+async fn body_text(resp: axum::response::Response) -> String {
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+async fn body_json(resp: axum::response::Response) -> Value {
+    let txt = body_text(resp).await;
+    serde_json::from_str(&txt).unwrap_or_else(|e| panic!("invalid json ({e}): {txt}"))
+}
+
+#[tokio::test]
+async fn embedded_ui_assets_and_health_readiness_probes() {
+    let app = setup_app(RateLimitConfig::default()).await;
+
+    // 1. /healthz liveness probe
+    let resp = app
+        .clone()
+        .oneshot(Request::builder().uri("/healthz").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(body_json(resp).await["status"], "ok");
+
+    // 2. /readyz checks DB ping + active signing key
+    let resp = app
+        .clone()
+        .oneshot(Request::builder().uri("/readyz").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let ready = body_json(resp).await;
+    assert_eq!(ready["status"], "ready");
+    assert_eq!(ready["database"]["status"], "ok");
+    assert_eq!(ready["signing_key"]["status"], "ok");
+    assert!(ready["signing_key"]["active_kid"]
+        .as_str()
+        .unwrap()
+        .starts_with("kw-"));
+
+    // 3. Embedded Login UI & Admin Console (zero Node.js runtime)
+    let resp = app
+        .clone()
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(resp.headers().get(header::LOCATION).unwrap(), "/login");
+
+    let resp = app
+        .clone()
+        .oneshot(Request::builder().uri("/login").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .contains("text/html"));
+    let login_html = body_text(resp).await;
+    assert!(login_html.contains("Sign in"));
+    assert!(login_html.contains("/assets/login.js"));
+
+    let resp = app
+        .clone()
+        .oneshot(Request::builder().uri("/admin").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let admin_html = body_text(resp).await;
+    assert!(admin_html.contains("Keyward Admin"));
+    assert!(admin_html.contains("/assets/admin.js"));
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/assets/styles.css")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .contains("text/css"));
+
+    // Missing embedded asset returns 404
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/assets/does-not-exist.js")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn rate_limiting_per_account_and_per_ip_on_auth_token_and_flows() {
+    // 1. Test per-account rate limit on /auth/login across rotating IPs
+    let app_acct = setup_app(RateLimitConfig {
+        ip_per_minute: 50,
+        account_per_minute: 2,
+    })
+    .await;
+
+    for ip in ["10.0.0.1", "10.0.0.2"] {
+        let resp = app_acct
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/auth/login")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header("x-forwarded-for", ip)
+                    .body(Body::from(
+                        json!({
+                            "org_slug": "acme",
+                            "identifier": "victim@acme.test",
+                            "password": "wrong-password"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    // 3rd attempt for same account from a 3rd IP must hit 429 per-account limit
+    let resp = app_acct
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-forwarded-for", "10.0.0.3")
+                .body(Body::from(
+                    json!({
+                        "org_slug": "acme",
+                        "identifier": "victim@acme.test",
+                        "password": "wrong-password"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(resp.headers().get(header::RETRY_AFTER).is_some());
+    assert_eq!(body_json(resp).await["error"], "rate_limit_exceeded");
+
+    // A different account from the same IP is not blocked by victim's account bucket
+    let resp = app_acct
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-forwarded-for", "10.0.0.3")
+                .body(Body::from(
+                    json!({
+                        "org_slug": "acme",
+                        "identifier": "other@acme.test",
+                        "password": "wrong-password"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    // 2. Test per-IP rate limit on /oauth2/token and /api/v1/flows/start
+    let app_ip = setup_app(RateLimitConfig {
+        ip_per_minute: 2,
+        account_per_minute: 50,
+    })
+    .await;
+
+    for _ in 0..2 {
+        let resp = app_ip
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/oauth2/token")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .header("x-forwarded-for", "203.0.113.5")
+                    .body(Body::from("grant_type=client_credentials"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    // 3rd request from same IP hits 429
+    let resp = app_ip
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/oauth2/token")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header("x-forwarded-for", "203.0.113.5")
+                .body(Body::from("grant_type=client_credentials"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(resp.headers().get(header::RETRY_AFTER).is_some());
+    assert_eq!(body_json(resp).await["error"], "rate_limit_exceeded");
+
+    // /api/v1/flows/start also enforces per-IP limit
+    for _ in 0..2 {
+        let resp = app_ip
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/flows/start")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header("x-real-ip", "198.51.100.7")
+                    .body(Body::from(json!({ "org_slug": "missing" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    let resp = app_ip
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/flows/start")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-real-ip", "198.51.100.7")
+                .body(Body::from(json!({ "org_slug": "missing" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+}

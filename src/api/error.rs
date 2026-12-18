@@ -24,6 +24,7 @@ impl From<DomainError> for OAuthError {
 
 impl IntoResponse for OAuthError {
     fn into_response(self) -> Response {
+        let mut retry_after: Option<u64> = None;
         let (status, code, desc) = match self.0 {
             DomainError::InvalidRequest(d) => (StatusCode::BAD_REQUEST, "invalid_request", d),
             DomainError::InvalidClient(d) => (StatusCode::UNAUTHORIZED, "invalid_client", d),
@@ -42,6 +43,13 @@ impl IntoResponse for OAuthError {
             DomainError::Unauthorized(d) => (StatusCode::UNAUTHORIZED, "invalid_token", d),
             DomainError::NotFound(d) => (StatusCode::NOT_FOUND, "not_found", d),
             DomainError::Conflict(d) => (StatusCode::CONFLICT, "conflict", d),
+            DomainError::RateLimited {
+                retry_after_secs,
+                message,
+            } => {
+                retry_after = Some(retry_after_secs);
+                (StatusCode::TOO_MANY_REQUESTS, "rate_limit_exceeded", message)
+            }
             DomainError::Storage(d) | DomainError::Crypto(d) | DomainError::Internal(d) => {
                 tracing::error!(error = %d, "internal server error during OAuth request");
                 (
@@ -65,6 +73,11 @@ impl IntoResponse for OAuthError {
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         resp.headers_mut()
             .insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
+        if let Some(secs) = retry_after {
+            if let Ok(val) = HeaderValue::from_str(&secs.to_string()) {
+                resp.headers_mut().insert(header::RETRY_AFTER, val);
+            }
+        }
         if status == StatusCode::UNAUTHORIZED {
             let auth_header = if code == "invalid_client" {
                 "Basic realm=\"keyward\""
@@ -91,6 +104,7 @@ impl From<DomainError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        let mut retry_after: Option<u64> = None;
         let (status, code, desc) = match self.0 {
             DomainError::InvalidRequest(d) => (StatusCode::BAD_REQUEST, "invalid_request", d),
             DomainError::Unauthorized(d) | DomainError::InvalidClient(d) => {
@@ -101,6 +115,13 @@ impl IntoResponse for ApiError {
             }
             DomainError::NotFound(d) => (StatusCode::NOT_FOUND, "not_found", d),
             DomainError::Conflict(d) => (StatusCode::CONFLICT, "conflict", d),
+            DomainError::RateLimited {
+                retry_after_secs,
+                message,
+            } => {
+                retry_after = Some(retry_after_secs);
+                (StatusCode::TOO_MANY_REQUESTS, "rate_limit_exceeded", message)
+            }
             DomainError::InvalidGrant(d)
             | DomainError::UnsupportedGrantType(d)
             | DomainError::UnsupportedResponseType(d)
@@ -115,13 +136,19 @@ impl IntoResponse for ApiError {
             }
         };
 
-        (
+        let mut resp = (
             status,
             Json(OAuthErrorBody {
                 error: code,
                 error_description: desc,
             }),
         )
-            .into_response()
+            .into_response();
+        if let Some(secs) = retry_after {
+            if let Ok(val) = HeaderValue::from_str(&secs.to_string()) {
+                resp.headers_mut().insert(header::RETRY_AFTER, val);
+            }
+        }
+        resp
     }
 }

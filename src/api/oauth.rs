@@ -183,14 +183,20 @@ pub async fn token(
     headers: HeaderMap,
     Form(form): Form<TokenRequestForm>,
 ) -> Result<Response, OAuthError> {
+    let meta = extract_request_meta(&headers);
+    core.rate_limiter
+        .check_ip(meta.ip_address.as_deref(), "/oauth2/token")?;
+
     let (client_id, client_secret) =
         resolve_client_credentials(&headers, form.client_id.as_deref(), form.client_secret.as_deref())?;
+    if let Some(cid) = client_id.as_deref() {
+        core.rate_limiter.check_account(cid, "/oauth2/token")?;
+    }
     let client = core
         .oidc
         .authenticate_client(client_id.as_deref(), client_secret.as_deref())
         .await?;
 
-    let meta = extract_request_meta(&headers);
     let token_resp = match form.grant_type.as_str() {
         "authorization_code" => {
             let code = form.code.as_deref().ok_or_else(|| {

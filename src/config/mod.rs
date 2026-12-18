@@ -17,7 +17,24 @@ pub struct AppConfig {
     pub signing_algorithm: SigningAlgorithm,
     pub signing_key_path: Option<PathBuf>,
     pub signing_key_kid: Option<String>,
+    pub otlp_endpoint: Option<String>,
     pub tokens: TokenConfig,
+    pub rate_limit: RateLimitConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RateLimitConfig {
+    pub ip_per_minute: u32,
+    pub account_per_minute: u32,
+}
+
+impl Default for RateLimitConfig {
+    fn default() -> Self {
+        Self {
+            ip_per_minute: 120,
+            account_per_minute: 30,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,7 +69,9 @@ impl Default for AppConfig {
             signing_algorithm: SigningAlgorithm::EdDSA,
             signing_key_path: None,
             signing_key_kid: None,
+            otlp_endpoint: None,
             tokens: TokenConfig::default(),
+            rate_limit: RateLimitConfig::default(),
         }
     }
 }
@@ -81,7 +100,15 @@ struct PartialAppConfig {
     signing_algorithm: Option<SigningAlgorithm>,
     signing_key_path: Option<PathBuf>,
     signing_key_kid: Option<String>,
+    otlp_endpoint: Option<String>,
     tokens: Option<PartialTokenConfig>,
+    rate_limit: Option<PartialRateLimitConfig>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PartialRateLimitConfig {
+    ip_per_minute: Option<u32>,
+    account_per_minute: Option<u32>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -131,6 +158,17 @@ impl AppConfig {
         }
         if let Some(v) = partial.signing_key_kid {
             self.signing_key_kid = Some(v);
+        }
+        if let Some(v) = partial.otlp_endpoint {
+            self.otlp_endpoint = Some(v);
+        }
+        if let Some(rl) = partial.rate_limit {
+            if let Some(v) = rl.ip_per_minute {
+                self.rate_limit.ip_per_minute = v;
+            }
+            if let Some(v) = rl.account_per_minute {
+                self.rate_limit.account_per_minute = v;
+            }
         }
         if let Some(tokens) = partial.tokens {
             if let Some(v) = tokens.access_token_ttl_secs {
@@ -183,6 +221,19 @@ impl AppConfig {
             if !v.is_empty() {
                 self.signing_key_kid = Some(v);
             }
+        }
+        if let Ok(v) = std::env::var("KEYWARD_OTLP_ENDPOINT")
+            .or_else(|_| std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT"))
+        {
+            if !v.is_empty() {
+                self.otlp_endpoint = Some(v);
+            }
+        }
+        if let Ok(v) = std::env::var("KEYWARD_RATE_LIMIT_IP_PER_MINUTE") {
+            self.rate_limit.ip_per_minute = v.parse()?;
+        }
+        if let Ok(v) = std::env::var("KEYWARD_RATE_LIMIT_ACCOUNT_PER_MINUTE") {
+            self.rate_limit.account_per_minute = v.parse()?;
         }
         if let Ok(v) = std::env::var("KEYWARD_ACCESS_TOKEN_TTL_SECS") {
             self.tokens.access_token_ttl_secs = v.parse()?;

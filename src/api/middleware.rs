@@ -141,6 +141,7 @@ pub fn extract_request_meta(headers: &HeaderMap) -> RequestMeta {
         .get("x-forwarded-for")
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.split(',').next())
+        .or_else(|| headers.get("x-real-ip").and_then(|v| v.to_str().ok()))
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 

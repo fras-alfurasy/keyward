@@ -1,4 +1,5 @@
 use crate::core::audit::AuditService;
+use crate::core::telemetry::KeywardMetrics;
 use crate::domain::audit::AuditLogEntry;
 use crate::domain::error::DomainError;
 use crate::domain::hook::{HookType, WasmHook};
@@ -9,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use wasmtime::{Config, Engine, Instance, Module, Store, StoreLimits, StoreLimitsBuilder, Trap};
 
 pub const DEFAULT_FUEL_LIMIT: u64 = 1_000_000;
@@ -66,11 +67,16 @@ pub struct WasmRunner {
     engine: Engine,
     repo: Arc<dyn WasmHookRepository>,
     audit: AuditService,
+    metrics: KeywardMetrics,
     _ticker: Arc<EpochTickerGuard>,
 }
 
 impl WasmRunner {
-    pub fn new(repo: Arc<dyn WasmHookRepository>, audit: AuditService) -> Result<Self> {
+    pub fn new(
+        repo: Arc<dyn WasmHookRepository>,
+        audit: AuditService,
+        metrics: KeywardMetrics,
+    ) -> Result<Self> {
         let mut config = Config::new();
         config.consume_fuel(true);
         config.epoch_interruption(true);
@@ -94,6 +100,7 @@ impl WasmRunner {
             engine,
             repo,
             audit,
+            metrics,
             _ticker: Arc::new(EpochTickerGuard { stop }),
         })
     }
@@ -281,14 +288,30 @@ impl WasmRunner {
         }
     }
 
+    #[tracing::instrument(
+        name = "wasm.execute_hook",
+        skip(self, hook, input),
+        fields(hook_id = %hook.id, hook_type = %hook.hook_type)
+    )]
     async fn execute_hook(&self, hook: &WasmHook, input: Value) -> Result<HookOutput, DomainError> {
-        self.execute_raw(
-            hook.wasm_bytes.clone(),
-            input,
-            hook.fuel_limit,
-            hook.timeout_ms,
-        )
-        .await
+        let start = Instant::now();
+        let res = self
+            .execute_raw(
+                hook.wasm_bytes.clone(),
+                input,
+                hook.fuel_limit,
+                hook.timeout_ms,
+            )
+            .await;
+        let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let outcome = match &res {
+            Ok(out) if out.allow => "allow",
+            Ok(_) => "deny",
+            Err(_) => "error",
+        };
+        self.metrics
+            .record_wasm_hook_duration(hook.hook_type.as_str(), outcome, elapsed_ms);
+        res
     }
 }
 

@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Admin Console — Keyward</title>
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">K</span>
+        <span>Keyward Admin</span>
+      </div>
+      <button class="nav-btn active" data-tab="overview">Overview</button>
+      <button class="nav-btn" data-tab="orgs">Organizations</button>
+      <button class="nav-btn" data-tab="users">Users</button>
+      <button class="nav-btn" data-tab="clients">OAuth Clients</button>
+      <button class="nav-btn" data-tab="audit">Audit Logs</button>
+      <button class="nav-btn" data-tab="hooks">Wasm Hooks</button>
+      <div style="margin-top: auto; padding-top: 16px; border-top: 1px solid var(--border);">
+        <label for="admin-token">Admin Bearer Token</label>
+        <input id="admin-token" type="password" placeholder="KEYWARD_ADMIN_API_KEY" />
+        <button id="btn-save-token" class="full" style="margin-top: 8px;">Connect</button>
+        <a href="/login" class="muted" style="display:block; margin-top: 12px; font-size: 12px;">&larr; Default Login UI</a>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div id="admin-alert" class="alert hidden"></div>
+
+      <!-- Overview -->
+      <section id="tab-overview">
+        <h1>Cluster Overview</h1>
+        <div class="grid-2">
+          <div class="card">
+            <h2>Readiness (/readyz)</h2>
+            <pre id="readyz-out" class="json">Loading...</pre>
+            <button id="btn-refresh-readyz" class="secondary" style="margin-top: 8px;">Refresh</button>
+            <button id="btn-rotate-key" style="margin-top: 8px;">Rotate Signing Key</button>
+          </div>
+          <div class="card">
+            <h2>OIDC Discovery</h2>
+            <pre id="discovery-out" class="json">Loading...</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- Organizations & Projects -->
+      <section id="tab-orgs" class="hidden">
+        <h1>Organizations &amp; Projects</h1>
+        <div class="card" style="margin-bottom: 16px;">
+          <h2>Create Organization</h2>
+          <form id="form-create-org" class="row">
+            <div><label>Name</label><input id="org-name" required /></div>
+            <div><label>Slug</label><input id="org-slug" required /></div>
+            <div><button type="submit">Create Org</button></div>
+          </form>
+        </div>
+        <div class="card">
+          <h2>Organizations</h2>
+          <table>
+            <thead><tr><th>Name</th><th>Slug</th><th>ID</th><th>Projects</th></tr></thead>
+            <tbody id="orgs-table"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Users -->
+      <section id="tab-users" class="hidden">
+        <h1>Users</h1>
+        <div class="card" style="margin-bottom: 16px;">
+          <div class="row">
+            <div>
+              <label>Organization</label>
+              <select id="users-org-select"></select>
+            </div>
+            <div><button id="btn-load-users" class="secondary">Load Users</button></div>
+          </div>
+          <form id="form-create-user" class="row" style="margin-top: 12px;">
+            <div><label>Email</label><input id="user-email" type="email" required /></div>
+            <div><label>Username</label><input id="user-username" required /></div>
+            <div><label>Password (min 8 chars)</label><input id="user-password" type="password" minlength="8" required /></div>
+            <div><button type="submit">Create User</button></div>
+          </form>
+        </div>
+        <div class="card">
+          <table>
+            <thead><tr><th>Email</th><th>Username</th><th>Status</th><th>ID</th></tr></thead>
+            <tbody id="users-table"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- OAuth Clients -->
+      <section id="tab-clients" class="hidden">
+        <h1>OAuth 2.1 Clients</h1>
+        <div class="card" style="margin-bottom: 16px;">
+          <div class="row">
+            <div><label>Organization</label><select id="clients-org-select"></select></div>
+            <div><label>Project</label><select id="clients-project-select"></select></div>
+            <div><button id="btn-create-project" class="secondary">+ Quick Project</button></div>
+          </div>
+          <form id="form-create-client" class="row" style="margin-top: 12px;">
+            <div><label>Client Name</label><input id="client-name" required /></div>
+            <div>
+              <label>Type</label>
+              <select id="client-type">
+                <option value="public">public (PKCE)</option>
+                <option value="confidential">confidential</option>
+              </select>
+            </div>
+            <div><label>Redirect URI</label><input id="client-redirect" placeholder="https://app.example/callback" /></div>
+            <div><button type="submit">Create Client</button></div>
+          </form>
+          <pre id="created-client-secret" class="json hidden" style="margin-top: 12px;"></pre>
+        </div>
+        <div class="card">
+          <table>
+            <thead><tr><th>Name</th><th>Client ID</th><th>Type</th><th>Grants</th></tr></thead>
+            <tbody id="clients-table"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Audit Logs -->
+      <section id="tab-audit" class="hidden">
+        <h1>Append-Only Audit Logs</h1>
+        <div class="card">
+          <div class="row">
+            <div><label>Organization</label><select id="audit-org-select"></select></div>
+            <div><label>Event Type Filter</label><input id="audit-event-filter" placeholder="e.g. oauth.token_issued" /></div>
+            <div><button id="btn-load-audit">Query Logs</button></div>
+          </div>
+          <table>
+            <thead><tr><th>Timestamp</th><th>Event</th><th>Actor</th><th>Metadata</th></tr></thead>
+            <tbody id="audit-table"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Wasm Hooks -->
+      <section id="tab-hooks" class="hidden">
+        <h1>Sandboxed Wasmtime Hooks</h1>
+        <div class="card" style="margin-bottom: 16px;">
+          <div class="row">
+            <div><label>Organization</label><select id="hooks-org-select"></select></div>
+            <div><button id="btn-load-hooks" class="secondary">Load Hooks</button></div>
+          </div>
+          <form id="form-create-hook" class="row" style="margin-top: 12px;">
+            <div><label>Hook Name</label><input id="hook-name" required /></div>
+            <div>
+              <label>Lifecycle Event</label>
+              <select id="hook-type">
+                <option value="pre_token_issue">pre_token_issue</option>
+                <option value="post_login">post_login</option>
+                <option value="on_user_created">on_user_created</option>
+              </select>
+            </div>
+            <div><label>.wasm File</label><input id="hook-file" type="file" accept=".wasm" required /></div>
+            <div><button type="submit">Upload Hook</button></div>
+          </form>
+        </div>
+        <div class="card">
+          <table>
+            <thead><tr><th>Name</th><th>Hook Type</th><th>Fuel / Timeout</th><th>Action</th></tr></thead>
+            <tbody id="hooks-table"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="/assets/admin.js" defer></script>
+</body>
+</html>

@@ -4,6 +4,7 @@ use crate::core::crypto::{
     generate_random_token, sha256_b64url, validate_pkce_challenge, verify_pkce_s256, verify_secret,
 };
 use crate::core::keys::KeyManager;
+use crate::core::telemetry::KeywardMetrics;
 use crate::core::wasm::WasmRunner;
 use crate::domain::audit::AuditLogEntry;
 use crate::domain::error::DomainError;
@@ -28,6 +29,7 @@ pub struct OidcService {
     keys: Arc<KeyManager>,
     wasm: WasmRunner,
     audit: AuditService,
+    metrics: KeywardMetrics,
 }
 
 #[derive(Debug, Clone)]
@@ -176,6 +178,7 @@ impl OidcService {
         keys: Arc<KeyManager>,
         wasm: WasmRunner,
         audit: AuditService,
+        metrics: KeywardMetrics,
     ) -> Self {
         Self {
             config,
@@ -183,6 +186,7 @@ impl OidcService {
             keys,
             wasm,
             audit,
+            metrics,
         }
     }
 
@@ -385,6 +389,7 @@ impl OidcService {
         Ok(client)
     }
 
+    #[tracing::instrument(name = "oidc.exchange_authorization_code", skip(self, client, raw_code, code_verifier, meta), fields(client_id = %client.client_id))]
     pub async fn exchange_authorization_code(
         &self,
         client: &OAuthClient,
@@ -521,6 +526,8 @@ impl OidcService {
             None
         };
 
+        self.metrics
+            .record_token_issued("authorization_code", "ok");
         self.audit
             .record(
                 AuditLogEntry::new(
@@ -548,6 +555,7 @@ impl OidcService {
         })
     }
 
+    #[tracing::instrument(name = "oidc.client_credentials_grant", skip(self, client, meta), fields(client_id = %client.client_id))]
     pub async fn client_credentials_grant(
         &self,
         client: &OAuthClient,
@@ -596,6 +604,8 @@ impl OidcService {
             )
             .await?;
 
+        self.metrics
+            .record_token_issued("client_credentials", "ok");
         self.audit
             .record(
                 AuditLogEntry::new(
@@ -627,6 +637,7 @@ impl OidcService {
     /// Preserves the human `sub`, embeds the `act` (actor) delegation chain,
     /// enforces strict scope intersection (zero privilege escalation), and logs
     /// the full delegation chain in `audit_logs`.
+    #[tracing::instrument(name = "oidc.token_exchange_grant", skip(self, agent_client, subject_token, meta), fields(agent_client_id = %agent_client.client_id))]
     pub async fn token_exchange_grant(
         &self,
         agent_client: &OAuthClient,
@@ -743,6 +754,7 @@ impl OidcService {
             )
             .await?;
 
+        self.metrics.record_token_issued("token_exchange", "ok");
         self.audit
             .record(
                 AuditLogEntry::new(
@@ -774,6 +786,7 @@ impl OidcService {
         })
     }
 
+    #[tracing::instrument(name = "oidc.refresh_token_grant", skip(self, client, raw_refresh_token, meta), fields(client_id = %client.client_id))]
     pub async fn refresh_token_grant(
         &self,
         client: &OAuthClient,
@@ -964,6 +977,7 @@ impl OidcService {
             None
         };
 
+        self.metrics.record_token_issued("refresh_token", "ok");
         self.audit
             .record(
                 AuditLogEntry::new(

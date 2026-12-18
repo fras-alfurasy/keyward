@@ -226,3 +226,8 @@ pub trait AuthFlowRepository: Send + Sync {
     async fn get_by_id(&self, id: FlowId) -> Result<Option<AuthFlowRecord>, DomainError>;
     async fn update(&self, flow: &AuthFlowRecord) -> Result<(), DomainError>;
 }
+
+#[async_trait]
+pub trait HealthRepository: Send + Sync {
+    async fn ping(&self) -> Result<(), DomainError>;
+}

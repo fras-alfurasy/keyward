@@ -1,0 +1,44 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: keyward
+      POSTGRES_PASSWORD: keyward_dev_password
+      POSTGRES_DB: keyward
+    volumes:
+      - keyward_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keyward -d keyward"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  keyward:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        CARGO_FEATURES: postgres
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      KEYWARD_LISTEN_ADDR: 0.0.0.0:8080
+      KEYWARD_DATABASE_URL: postgres://keyward:keyward_dev_password@postgres:5432/keyward
+      KEYWARD_ISSUER_URL: http://localhost:8080
+      KEYWARD_ADMIN_API_KEY: change-me-in-production
+      # Optional OpenTelemetry OTLP/HTTP metrics endpoint:
+      # KEYWARD_OTLP_ENDPOINT: http://otel-collector:4318/v1/metrics
+      RUST_LOG: keyward=info,tower_http=info
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/readyz"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  keyward_pgdata:

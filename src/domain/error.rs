@@ -35,6 +35,12 @@ pub enum DomainError {
     #[error("conflict: {0}")]
     Conflict(String),
 
+    #[error("rate limit exceeded: {message}")]
+    RateLimited {
+        retry_after_secs: u64,
+        message: String,
+    },
+
     #[error("storage error: {0}")]
     Storage(String),
 

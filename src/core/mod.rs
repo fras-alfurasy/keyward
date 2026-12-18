@@ -6,6 +6,8 @@ pub mod gitops;
 pub mod keys;
 pub mod oidc;
 pub mod passkey;
+pub mod rate_limit;
+pub mod telemetry;
 pub mod totp;
 pub mod wasm;
 
@@ -17,6 +19,8 @@ use crate::core::gitops::GitOpsService;
 use crate::core::keys::KeyManager;
 use crate::core::oidc::OidcService;
 use crate::core::passkey::PasskeyService;
+use crate::core::rate_limit::RateLimiter;
+use crate::core::telemetry::KeywardMetrics;
 use crate::core::totp::TotpService;
 use crate::core::wasm::WasmRunner;
 use crate::storage::Storage;
@@ -29,6 +33,8 @@ pub struct CoreServices {
     pub storage: Storage,
     pub keys: Arc<KeyManager>,
     pub audit: AuditService,
+    pub metrics: KeywardMetrics,
+    pub rate_limiter: RateLimiter,
     pub wasm: WasmRunner,
     pub auth: AuthService,
     pub oidc: OidcService,
@@ -41,8 +47,10 @@ pub struct CoreServices {
 impl CoreServices {
     pub async fn initialize(config: AppConfig, storage: Storage) -> Result<Self> {
         let config = Arc::new(config);
+        let metrics = KeywardMetrics::new();
+        let rate_limiter = RateLimiter::new(config.rate_limit.clone(), metrics.clone());
         let audit = AuditService::new(storage.audit_logs.clone());
-        let wasm = WasmRunner::new(storage.wasm_hooks.clone(), audit.clone())?;
+        let wasm = WasmRunner::new(storage.wasm_hooks.clone(), audit.clone(), metrics.clone())?;
         let keys = Arc::new(
             KeyManager::initialize(&config, storage.signing_keys.clone(), audit.clone()).await?,
         );
@@ -51,6 +59,7 @@ impl CoreServices {
             storage.clone(),
             wasm.clone(),
             audit.clone(),
+            metrics.clone(),
         );
         let oidc = OidcService::new(
             config.clone(),
@@ -58,6 +67,7 @@ impl CoreServices {
             keys.clone(),
             wasm.clone(),
             audit.clone(),
+            metrics.clone(),
         );
         let passkeys = PasskeyService::new(
             config.clone(),
@@ -82,6 +92,8 @@ impl CoreServices {
             storage,
             keys,
             audit,
+            metrics,
+            rate_limiter,
             wasm,
             auth,
             oidc,

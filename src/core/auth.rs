@@ -3,6 +3,7 @@ use crate::core::audit::AuditService;
 use crate::core::crypto::{
     constant_time_eq, generate_random_token, hash_secret, sha256_b64url, verify_secret,
 };
+use crate::core::telemetry::KeywardMetrics;
 use crate::core::wasm::WasmRunner;
 use crate::domain::audit::AuditLogEntry;
 use crate::domain::error::DomainError;
@@ -20,6 +21,7 @@ pub struct AuthService {
     storage: Storage,
     wasm: WasmRunner,
     audit: AuditService,
+    metrics: KeywardMetrics,
 }
 
 #[derive(Debug, Clone)]
@@ -43,15 +45,18 @@ impl AuthService {
         storage: Storage,
         wasm: WasmRunner,
         audit: AuditService,
+        metrics: KeywardMetrics,
     ) -> Self {
         Self {
             config,
             storage,
             wasm,
             audit,
+            metrics,
         }
     }
 
+    #[tracing::instrument(name = "auth.login_with_password", skip(self, password, ctx))]
     pub async fn login_with_password(
         &self,
         org_id: Option<OrgId>,
@@ -91,6 +96,7 @@ impl AuthService {
         let Some(user) = user else {
             // Perform a dummy Argon2id work factor to reduce user-enumeration timing signals.
             let _ = hash_secret("dummy-timing-equalizer");
+            self.metrics.record_login_attempt("password", "failed");
             self.audit
                 .record(
                     AuditLogEntry::new(
@@ -128,6 +134,7 @@ impl AuthService {
             .ok_or_else(|| DomainError::Unauthorized("invalid credentials".to_string()))?;
 
         if !verify_secret(password, &cred.password_hash)? {
+            self.metrics.record_login_attempt("password", "failed");
             self.audit
                 .record(
                     AuditLogEntry::new(
@@ -186,6 +193,7 @@ impl AuthService {
 
         self.storage.sessions.create(&session).await?;
 
+        self.metrics.record_login_attempt(method, "succeeded");
         self.audit
             .record(
                 AuditLogEntry::new(

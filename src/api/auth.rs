@@ -43,6 +43,17 @@ pub async fn login(
     Json(req): Json<LoginRequest>,
 ) -> Result<Response, ApiError> {
     let meta = extract_request_meta(&headers);
+    core.rate_limiter
+        .check_ip(meta.ip_address.as_deref(), "/auth/login")?;
+    let org_scope = req
+        .org_slug
+        .as_deref()
+        .map(str::to_string)
+        .or_else(|| req.org_id.map(|id| id.to_string()))
+        .unwrap_or_default();
+    core.rate_limiter
+        .check_account(&format!("{org_scope}:{}", req.identifier), "/auth/login")?;
+
     let output = core
         .auth
         .login_with_password(

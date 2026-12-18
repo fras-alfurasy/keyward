@@ -17,8 +17,8 @@ use crate::domain::user::{
 };
 use crate::storage::map_sqlx_error;
 use crate::storage::traits::{
-    AuditLogRepository, AuthCodeRepository, AuthFlowRepository, ClientRepository, OrgRepository,
-    PasskeyRepository, ProjectRepository, RefreshTokenRepository, RoleRepository,
+    AuditLogRepository, AuthCodeRepository, AuthFlowRepository, ClientRepository, HealthRepository,
+    OrgRepository, PasskeyRepository, ProjectRepository, RefreshTokenRepository, RoleRepository,
     SessionRepository, SigningKeyRepository, TotpRepository, UserRepository, WasmHookRepository,
 };
 use anyhow::{Context, Result};
@@ -1932,6 +1932,18 @@ impl AuthFlowRepository for SqliteStorage {
         if res.rows_affected() == 0 {
             return Err(DomainError::NotFound(format!("flow '{}' not found", flow.id)));
         }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl HealthRepository for SqliteStorage {
+    #[tracing::instrument(name = "db.sqlite.ping", skip(self))]
+    async fn ping(&self) -> Result<(), DomainError> {
+        sqlx::query("SELECT 1")
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx_error)?;
         Ok(())
     }
 }

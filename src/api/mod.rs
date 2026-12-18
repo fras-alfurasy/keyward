@@ -2,8 +2,10 @@ pub mod admin;
 pub mod auth;
 pub mod error;
 pub mod flows;
+pub mod health;
 pub mod middleware;
 pub mod oauth;
+pub mod ui;
 
 use crate::core::CoreServices;
 use axum::http::HeaderValue;
@@ -14,6 +16,14 @@ use tower_http::trace::TraceLayer;
 
 pub fn build_router(core: CoreServices) -> Router {
     Router::new()
+        // Embedded Login UI & Admin Console (single-binary rust-embed)
+        .route("/", get(ui::index_redirect))
+        .route("/login", get(ui::login_page))
+        .route("/admin", get(ui::admin_page))
+        .route("/assets/{*path}", get(ui::static_asset))
+        // Health & Readiness probes
+        .route("/healthz", get(health::healthz))
+        .route("/readyz", get(health::readyz))
         // OIDC & OAuth 2.1 Discovery / JWKS
         .route("/.well-known/openid-configuration", get(oauth::discovery))
         .route("/.well-known/jwks.json", get(oauth::jwks))

@@ -6,6 +6,7 @@ use keyward::config::gitops::IdentityConfig;
 use keyward::config::AppConfig;
 use keyward::core::audit::AuditService;
 use keyward::core::gitops::GitOpsService;
+use keyward::core::telemetry::init_otel_metrics;
 use keyward::core::CoreServices;
 use keyward::storage::Storage;
 use tokio::net::TcpListener;
@@ -26,6 +27,7 @@ async fn main() -> Result<()> {
 
     match cli.command.unwrap_or(Command::Serve) {
         Command::Serve => {
+            let meter_provider = init_otel_metrics(config.otlp_endpoint.as_deref());
             let listen_addr = config.listen_addr;
             let issuer = config.issuer();
             let storage = Storage::connect_and_migrate(&config.database_url).await?;
@@ -35,6 +37,7 @@ async fn main() -> Result<()> {
             let listener = TcpListener::bind(listen_addr).await?;
             info!(%listen_addr, %issuer, "Keyward server listening");
             axum::serve(listener, app).await?;
+            let _ = meter_provider.shutdown();
         }
         Command::Config { action } => {
             let storage = Storage::connect_and_migrate(&config.database_url).await?;
