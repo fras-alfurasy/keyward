@@ -125,8 +125,10 @@ async fn embedded_ui_assets_and_health_readiness_probes() {
     for asset in [
         ("/assets/styles.css", "text/css"),
         ("/assets/landing.css", "text/css"),
+        ("/assets/admin.css", "text/css"),
         ("/assets/landing.js", "javascript"),
         ("/assets/docs.js", "javascript"),
+        ("/assets/admin.js", "javascript"),
     ] {
         let resp = app
             .clone()
