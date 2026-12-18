@@ -1,0 +1,983 @@
+use crate::config::AppConfig;
+use crate::core::audit::AuditService;
+use crate::core::crypto::{
+    generate_random_token, sha256_b64url, validate_pkce_challenge, verify_pkce_s256, verify_secret,
+};
+use crate::core::keys::KeyManager;
+use crate::domain::audit::AuditLogEntry;
+use crate::domain::error::DomainError;
+use crate::domain::ids::{OrgId, RefreshTokenId, TokenFamilyId, UserId};
+use crate::domain::oauth::{AuthorizationCode, ClientType, OAuthClient, RefreshToken};
+use crate::storage::Storage;
+use chrono::{Duration, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::sync::Arc;
+use url::Url;
+use uuid::Uuid;
+
+#[derive(Clone)]
+pub struct OidcService {
+    config: Arc<AppConfig>,
+    storage: Storage,
+    keys: Arc<KeyManager>,
+    audit: AuditService,
+}
+
+#[derive(Debug, Clone)]
+pub struct RequestMeta {
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AuthorizeParams {
+    pub response_type: String,
+    pub client_id: String,
+    pub redirect_uri: String,
+    pub scope: Option<String>,
+    pub state: Option<String>,
+    pub nonce: Option<String>,
+    pub code_challenge: Option<String>,
+    pub code_challenge_method: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ValidatedAuthorizeRequest {
+    pub client_id: String,
+    pub client_name: String,
+    pub org_id: OrgId,
+    pub redirect_uri: String,
+    pub scopes: Vec<String>,
+    pub state: Option<String>,
+    pub nonce: Option<String>,
+    pub code_challenge: String,
+    pub code_challenge_method: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AccessTokenClaims {
+    pub iss: String,
+    pub sub: String,
+    pub aud: String,
+    pub exp: i64,
+    pub iat: i64,
+    pub jti: String,
+    pub client_id: String,
+    pub org_id: String,
+    pub scope: String,
+    pub token_use: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IdTokenClaims {
+    pub iss: String,
+    pub sub: String,
+    pub aud: String,
+    pub exp: i64,
+    pub iat: i64,
+    pub auth_time: i64,
+    pub org_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nonce: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email_verified: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preferred_username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TokenResponse {
+    pub access_token: String,
+    pub token_type: &'static str,
+    pub expires_in: u64,
+    pub scope: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id_token: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UserInfoResponse {
+    pub sub: String,
+    pub org_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preferred_username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email_verified: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct IntrospectResponse {
+    pub active: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub iss: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exp: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub iat: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub org_id: Option<String>,
+}
+
+impl OidcService {
+    pub fn new(
+        config: Arc<AppConfig>,
+        storage: Storage,
+        keys: Arc<KeyManager>,
+        audit: AuditService,
+    ) -> Self {
+        Self {
+            config,
+            storage,
+            keys,
+            audit,
+        }
+    }
+
+    pub async fn discovery_document(&self) -> serde_json::Value {
+        let issuer = self.config.issuer();
+        let algs = self.keys.supported_algorithms().await;
+        json!({
+            "issuer": issuer,
+            "authorization_endpoint": format!("{issuer}/oauth2/authorize"),
+            "token_endpoint": format!("{issuer}/oauth2/token"),
+            "userinfo_endpoint": format!("{issuer}/oauth2/userinfo"),
+            "jwks_uri": format!("{issuer}/.well-known/jwks.json"),
+            "revocation_endpoint": format!("{issuer}/oauth2/revoke"),
+            "introspection_endpoint": format!("{issuer}/oauth2/introspect"),
+            "response_types_supported": ["code"],
+            "grant_types_supported": [
+                "authorization_code",
+                "client_credentials",
+                "refresh_token"
+            ],
+            "subject_types_supported": ["public"],
+            "id_token_signing_alg_values_supported": algs,
+            "token_endpoint_auth_methods_supported": [
+                "client_secret_basic",
+                "client_secret_post",
+                "none"
+            ],
+            "code_challenge_methods_supported": ["S256"],
+            "scopes_supported": ["openid", "profile", "email", "offline_access"],
+            "claims_supported": [
+                "sub",
+                "iss",
+                "aud",
+                "exp",
+                "iat",
+                "nonce",
+                "email",
+                "email_verified",
+                "preferred_username",
+                "name",
+                "org_id",
+                "roles"
+            ]
+        })
+    }
+
+    pub async fn jwks(&self) -> serde_json::Value {
+        self.keys.public_jwks().await
+    }
+
+    pub async fn validate_authorize_request(
+        &self,
+        params: &AuthorizeParams,
+    ) -> Result<ValidatedAuthorizeRequest, DomainError> {
+        if params.response_type != "code" {
+            return Err(DomainError::UnsupportedResponseType(
+                "only response_type=code is supported".to_string(),
+            ));
+        }
+
+        let client = self
+            .storage
+            .clients
+            .get_by_client_id(&params.client_id)
+            .await?
+            .ok_or_else(|| DomainError::InvalidClient("unknown client_id".to_string()))?;
+
+        if !client.supports_grant("authorization_code") {
+            return Err(DomainError::UnauthorizedClient(
+                "client is not authorized for authorization_code grant".to_string(),
+            ));
+        }
+
+        if !client.allows_redirect_uri(&params.redirect_uri) {
+            return Err(DomainError::InvalidRequest(
+                "redirect_uri is not registered for this client".to_string(),
+            ));
+        }
+
+        // OAuth 2.1 invariant: mandatory PKCE with S256 only.
+        let method = params.code_challenge_method.as_deref().unwrap_or("");
+        if method != "S256" {
+            return Err(DomainError::InvalidRequest(
+                "PKCE code_challenge_method=S256 is required".to_string(),
+            ));
+        }
+        let challenge = params.code_challenge.as_deref().ok_or_else(|| {
+            DomainError::InvalidRequest("PKCE code_challenge is required".to_string())
+        })?;
+        validate_pkce_challenge(challenge)?;
+
+        let requested_scopes = parse_scope_list(params.scope.as_deref());
+        let scopes = client.validate_scopes(&requested_scopes)?;
+
+        Ok(ValidatedAuthorizeRequest {
+            client_id: client.client_id,
+            client_name: client.name,
+            org_id: client.org_id,
+            redirect_uri: params.redirect_uri.clone(),
+            scopes,
+            state: params.state.clone(),
+            nonce: params.nonce.clone(),
+            code_challenge: challenge.to_string(),
+            code_challenge_method: "S256".to_string(),
+        })
+    }
+
+    pub async fn issue_authorization_code(
+        &self,
+        req: &ValidatedAuthorizeRequest,
+        user_id: UserId,
+        user_org_id: OrgId,
+        meta: RequestMeta,
+    ) -> Result<String, DomainError> {
+        if user_org_id != req.org_id {
+            return Err(DomainError::AccessDenied(
+                "authenticated user does not belong to the client's organization".to_string(),
+            ));
+        }
+
+        let raw_code = generate_random_token(32);
+        let now = Utc::now();
+        let expires_at = now + Duration::seconds(self.config.tokens.auth_code_ttl_secs as i64);
+
+        let record = AuthorizationCode {
+            code_hash: sha256_b64url(&raw_code),
+            client_id: req.client_id.clone(),
+            user_id,
+            org_id: req.org_id,
+            redirect_uri: req.redirect_uri.clone(),
+            scope: req.scopes.join(" "),
+            code_challenge: req.code_challenge.clone(),
+            code_challenge_method: req.code_challenge_method.clone(),
+            nonce: req.nonce.clone(),
+            expires_at,
+            used_at: None,
+            created_at: now,
+        };
+
+        self.storage.auth_codes.create(&record).await?;
+
+        self.audit
+            .record(
+                AuditLogEntry::new(
+                    Some(req.org_id),
+                    Some(user_id.to_string()),
+                    "oauth.auth_code_issued",
+                    json!({
+                        "client_id": req.client_id,
+                        "scope": record.scope,
+                    }),
+                )
+                .with_request_context(meta.ip_address, meta.user_agent),
+            )
+            .await;
+
+        build_redirect_with_code(&req.redirect_uri, &raw_code, req.state.as_deref())
+    }
+
+    pub async fn authenticate_client(
+        &self,
+        client_id: Option<&str>,
+        client_secret: Option<&str>,
+    ) -> Result<OAuthClient, DomainError> {
+        let client_id = client_id
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| DomainError::InvalidClient("missing client_id".to_string()))?;
+
+        let client = self
+            .storage
+            .clients
+            .get_by_client_id(client_id)
+            .await?
+            .ok_or_else(|| DomainError::InvalidClient("invalid client credentials".to_string()))?;
+
+        match client.client_type {
+            ClientType::Confidential => {
+                let provided_secret = client_secret.ok_or_else(|| {
+                    DomainError::InvalidClient("client_secret is required".to_string())
+                })?;
+                let stored_hash = client.client_secret_hash.as_deref().ok_or_else(|| {
+                    DomainError::InvalidClient("client secret not configured".to_string())
+                })?;
+                if !verify_secret(provided_secret, stored_hash)? {
+                    return Err(DomainError::InvalidClient(
+                        "invalid client credentials".to_string(),
+                    ));
+                }
+            }
+            ClientType::Public => {
+                if client_secret.is_some_and(|s| !s.is_empty()) {
+                    return Err(DomainError::InvalidClient(
+                        "public clients must not send client_secret".to_string(),
+                    ));
+                }
+            }
+        }
+
+        Ok(client)
+    }
+
+    pub async fn exchange_authorization_code(
+        &self,
+        client: &OAuthClient,
+        raw_code: &str,
+        redirect_uri: &str,
+        code_verifier: &str,
+        meta: RequestMeta,
+    ) -> Result<TokenResponse, DomainError> {
+        if !client.supports_grant("authorization_code") {
+            return Err(DomainError::UnauthorizedClient(
+                "client is not authorized for authorization_code grant".to_string(),
+            ));
+        }
+
+        let code_hash = sha256_b64url(raw_code);
+        let code = self
+            .storage
+            .auth_codes
+            .get_by_hash(&code_hash)
+            .await?
+            .ok_or_else(|| DomainError::InvalidGrant("invalid authorization code".to_string()))?;
+
+        if code.client_id != client.client_id {
+            return Err(DomainError::InvalidGrant(
+                "authorization code was issued to a different client".to_string(),
+            ));
+        }
+        if code.redirect_uri != redirect_uri {
+            return Err(DomainError::InvalidGrant(
+                "redirect_uri does not match authorization request".to_string(),
+            ));
+        }
+        let now = Utc::now();
+        if code.expires_at <= now {
+            return Err(DomainError::InvalidGrant(
+                "authorization code has expired".to_string(),
+            ));
+        }
+        if code.used_at.is_some() {
+            return Err(DomainError::InvalidGrant(
+                "authorization code has already been used".to_string(),
+            ));
+        }
+        if code.code_challenge_method != "S256"
+            || !verify_pkce_s256(code_verifier, &code.code_challenge)?
+        {
+            return Err(DomainError::InvalidGrant(
+                "PKCE code_verifier verification failed".to_string(),
+            ));
+        }
+
+        // Atomic single-use transition
+        if !self.storage.auth_codes.mark_used(&code_hash, now).await? {
+            return Err(DomainError::InvalidGrant(
+                "authorization code has already been used".to_string(),
+            ));
+        }
+
+        let user = self
+            .storage
+            .users
+            .get_by_id(code.user_id)
+            .await?
+            .ok_or_else(|| DomainError::InvalidGrant("user no longer exists".to_string()))?;
+
+        if !user.active {
+            return Err(DomainError::InvalidGrant("user is inactive".to_string()));
+        }
+
+        let roles = self
+            .storage
+            .roles
+            .list_user_roles(user.id, Some(client.project_id))
+            .await?
+            .into_iter()
+            .map(|r| r.name)
+            .collect::<Vec<_>>();
+
+        let scopes = parse_scope_list(Some(&code.scope));
+        let access_token = self
+            .issue_user_access_token(&user.id.to_string(), client, &code.scope, roles.clone())
+            .await?;
+
+        let id_token = if scopes.iter().any(|s| s == "openid") {
+            Some(
+                self.issue_id_token(&user, client, &scopes, code.nonce.clone(), roles)
+                    .await?,
+            )
+        } else {
+            None
+        };
+
+        let refresh_token = if client.supports_grant("refresh_token") {
+            let raw_rt = generate_random_token(40);
+            let rt_record = RefreshToken {
+                id: RefreshTokenId::new(),
+                token_hash: sha256_b64url(&raw_rt),
+                family_id: TokenFamilyId::new(),
+                client_id: client.client_id.clone(),
+                user_id: user.id,
+                org_id: client.org_id,
+                scope: code.scope.clone(),
+                expires_at: now + Duration::seconds(self.config.tokens.refresh_token_ttl_secs as i64),
+                revoked_at: None,
+                replaced_by_id: None,
+                created_at: now,
+            };
+            self.storage.refresh_tokens.create(&rt_record).await?;
+            Some(raw_rt)
+        } else {
+            None
+        };
+
+        self.audit
+            .record(
+                AuditLogEntry::new(
+                    Some(client.org_id),
+                    Some(user.id.to_string()),
+                    "oauth.token_issued",
+                    json!({
+                        "grant_type": "authorization_code",
+                        "client_id": client.client_id,
+                        "scope": code.scope,
+                    }),
+                )
+                .with_request_context(meta.ip_address, meta.user_agent),
+            )
+            .await;
+
+        Ok(TokenResponse {
+            access_token,
+            token_type: "Bearer",
+            expires_in: self.config.tokens.access_token_ttl_secs,
+            scope: code.scope,
+            refresh_token,
+            id_token,
+        })
+    }
+
+    pub async fn client_credentials_grant(
+        &self,
+        client: &OAuthClient,
+        requested_scope: Option<&str>,
+        meta: RequestMeta,
+    ) -> Result<TokenResponse, DomainError> {
+        if client.client_type != ClientType::Confidential {
+            return Err(DomainError::UnauthorizedClient(
+                "client_credentials grant requires a confidential client".to_string(),
+            ));
+        }
+        if !client.supports_grant("client_credentials") {
+            return Err(DomainError::UnauthorizedClient(
+                "client is not authorized for client_credentials grant".to_string(),
+            ));
+        }
+
+        let requested = parse_scope_list(requested_scope);
+        let validated = client.validate_scopes(&requested)?;
+        let scope_str = validated.join(" ");
+
+        let access_token = self
+            .issue_user_access_token(&client.client_id, client, &scope_str, Vec::new())
+            .await?;
+
+        self.audit
+            .record(
+                AuditLogEntry::new(
+                    Some(client.org_id),
+                    Some(client.client_id.clone()),
+                    "oauth.token_issued",
+                    json!({
+                        "grant_type": "client_credentials",
+                        "client_id": client.client_id,
+                        "scope": scope_str,
+                    }),
+                )
+                .with_request_context(meta.ip_address, meta.user_agent),
+            )
+            .await;
+
+        Ok(TokenResponse {
+            access_token,
+            token_type: "Bearer",
+            expires_in: self.config.tokens.access_token_ttl_secs,
+            scope: scope_str,
+            refresh_token: None,
+            id_token: None,
+        })
+    }
+
+    pub async fn refresh_token_grant(
+        &self,
+        client: &OAuthClient,
+        raw_refresh_token: &str,
+        requested_scope: Option<&str>,
+        meta: RequestMeta,
+    ) -> Result<TokenResponse, DomainError> {
+        if !client.supports_grant("refresh_token") {
+            return Err(DomainError::UnauthorizedClient(
+                "client is not authorized for refresh_token grant".to_string(),
+            ));
+        }
+
+        let token_hash = sha256_b64url(raw_refresh_token);
+        let existing = self
+            .storage
+            .refresh_tokens
+            .get_by_hash(&token_hash)
+            .await?
+            .ok_or_else(|| DomainError::InvalidGrant("invalid refresh token".to_string()))?;
+
+        if existing.client_id != client.client_id {
+            return Err(DomainError::InvalidGrant(
+                "refresh token was not issued to this client".to_string(),
+            ));
+        }
+
+        let now = Utc::now();
+
+        // Reuse detection: presenting an already-rotated or revoked token revokes the entire family.
+        if existing.revoked_at.is_some() || existing.replaced_by_id.is_some() {
+            let revoked_count = self
+                .storage
+                .refresh_tokens
+                .revoke_family(existing.family_id, now)
+                .await?;
+
+            self.audit
+                .record(
+                    AuditLogEntry::new(
+                        Some(existing.org_id),
+                        Some(existing.user_id.to_string()),
+                        "oauth.refresh_token_reuse_detected",
+                        json!({
+                            "client_id": existing.client_id,
+                            "family_id": existing.family_id,
+                            "reused_token_id": existing.id,
+                            "revoked_count": revoked_count,
+                        }),
+                    )
+                    .with_request_context(meta.ip_address, meta.user_agent),
+                )
+                .await;
+
+            return Err(DomainError::InvalidGrant(
+                "refresh token reuse detected; token family revoked".to_string(),
+            ));
+        }
+
+        if existing.expires_at <= now {
+            return Err(DomainError::InvalidGrant(
+                "refresh token has expired".to_string(),
+            ));
+        }
+
+        let granted_scopes = parse_scope_list(Some(&existing.scope));
+        let effective_scopes = if let Some(req_scope) = requested_scope {
+            let req = parse_scope_list(Some(req_scope));
+            for s in &req {
+                if !granted_scopes.iter().any(|g| g == s) {
+                    return Err(DomainError::InvalidScope(format!(
+                        "requested scope '{s}' exceeds originally granted scope"
+                    )));
+                }
+            }
+            req
+        } else {
+            granted_scopes
+        };
+        let scope_str = effective_scopes.join(" ");
+
+        let user = self
+            .storage
+            .users
+            .get_by_id(existing.user_id)
+            .await?
+            .ok_or_else(|| DomainError::InvalidGrant("user no longer exists".to_string()))?;
+
+        if !user.active {
+            let _ = self
+                .storage
+                .refresh_tokens
+                .revoke_family(existing.family_id, now)
+                .await;
+            return Err(DomainError::InvalidGrant("user is inactive".to_string()));
+        }
+
+        let new_raw_rt = generate_random_token(40);
+        let new_rt = RefreshToken {
+            id: RefreshTokenId::new(),
+            token_hash: sha256_b64url(&new_raw_rt),
+            family_id: existing.family_id,
+            client_id: client.client_id.clone(),
+            user_id: user.id,
+            org_id: existing.org_id,
+            scope: scope_str.clone(),
+            expires_at: now + Duration::seconds(self.config.tokens.refresh_token_ttl_secs as i64),
+            revoked_at: None,
+            replaced_by_id: None,
+            created_at: now,
+        };
+
+        // Atomic rotation prevents concurrent double-spend; if lost, treat as reuse and revoke family.
+        let rotated = self
+            .storage
+            .refresh_tokens
+            .rotate(existing.id, &new_rt, now)
+            .await?;
+        if !rotated {
+            let revoked_count = self
+                .storage
+                .refresh_tokens
+                .revoke_family(existing.family_id, now)
+                .await?;
+            self.audit
+                .record(
+                    AuditLogEntry::new(
+                        Some(existing.org_id),
+                        Some(existing.user_id.to_string()),
+                        "oauth.refresh_token_reuse_detected",
+                        json!({
+                            "client_id": existing.client_id,
+                            "family_id": existing.family_id,
+                            "reused_token_id": existing.id,
+                            "revoked_count": revoked_count,
+                        }),
+                    )
+                    .with_request_context(meta.ip_address, meta.user_agent),
+                )
+                .await;
+            return Err(DomainError::InvalidGrant(
+                "refresh token reuse detected; token family revoked".to_string(),
+            ));
+        }
+
+        let roles = self
+            .storage
+            .roles
+            .list_user_roles(user.id, Some(client.project_id))
+            .await?
+            .into_iter()
+            .map(|r| r.name)
+            .collect::<Vec<_>>();
+
+        let access_token = self
+            .issue_user_access_token(&user.id.to_string(), client, &scope_str, roles.clone())
+            .await?;
+
+        let id_token = if effective_scopes.iter().any(|s| s == "openid") {
+            Some(
+                self.issue_id_token(&user, client, &effective_scopes, None, roles)
+                    .await?,
+            )
+        } else {
+            None
+        };
+
+        self.audit
+            .record(
+                AuditLogEntry::new(
+                    Some(existing.org_id),
+                    Some(user.id.to_string()),
+                    "oauth.token_refreshed",
+                    json!({
+                        "client_id": client.client_id,
+                        "family_id": existing.family_id,
+                        "new_token_id": new_rt.id,
+                    }),
+                )
+                .with_request_context(meta.ip_address, meta.user_agent),
+            )
+            .await;
+
+        Ok(TokenResponse {
+            access_token,
+            token_type: "Bearer",
+            expires_in: self.config.tokens.access_token_ttl_secs,
+            scope: scope_str,
+            refresh_token: Some(new_raw_rt),
+            id_token,
+        })
+    }
+
+    pub async fn revoke_token(
+        &self,
+        client: &OAuthClient,
+        raw_token: &str,
+        meta: RequestMeta,
+    ) -> Result<(), DomainError> {
+        let token_hash = sha256_b64url(raw_token);
+        if let Some(rt) = self.storage.refresh_tokens.get_by_hash(&token_hash).await? {
+            if rt.client_id == client.client_id {
+                let now = Utc::now();
+                let revoked = self
+                    .storage
+                    .refresh_tokens
+                    .revoke_family(rt.family_id, now)
+                    .await?;
+                self.audit
+                    .record(
+                        AuditLogEntry::new(
+                            Some(rt.org_id),
+                            Some(rt.user_id.to_string()),
+                            "oauth.token_revoked",
+                            json!({
+                                "client_id": client.client_id,
+                                "family_id": rt.family_id,
+                                "revoked_count": revoked,
+                            }),
+                        )
+                        .with_request_context(meta.ip_address, meta.user_agent),
+                    )
+                    .await;
+            }
+        }
+        // Per RFC 7009 §2.2, unknown/invalid tokens still succeed with 200 OK.
+        Ok(())
+    }
+
+    pub async fn introspect_token(
+        &self,
+        raw_token: &str,
+    ) -> Result<IntrospectResponse, DomainError> {
+        let issuer = self.config.issuer();
+
+        if let Ok(claims) = self.keys.verify_jwt::<AccessTokenClaims>(raw_token, &issuer).await {
+            if claims.token_use == "access" {
+                return Ok(IntrospectResponse {
+                    active: true,
+                    scope: Some(claims.scope),
+                    client_id: Some(claims.client_id),
+                    sub: Some(claims.sub),
+                    iss: Some(claims.iss),
+                    exp: Some(claims.exp),
+                    iat: Some(claims.iat),
+                    token_type: Some("Bearer".to_string()),
+                    org_id: Some(claims.org_id),
+                });
+            }
+        }
+
+        let token_hash = sha256_b64url(raw_token);
+        if let Some(rt) = self.storage.refresh_tokens.get_by_hash(&token_hash).await? {
+            let now = Utc::now();
+            if rt.revoked_at.is_none() && rt.replaced_by_id.is_none() && rt.expires_at > now {
+                return Ok(IntrospectResponse {
+                    active: true,
+                    scope: Some(rt.scope),
+                    client_id: Some(rt.client_id),
+                    sub: Some(rt.user_id.to_string()),
+                    iss: Some(issuer),
+                    exp: Some(rt.expires_at.timestamp()),
+                    iat: Some(rt.created_at.timestamp()),
+                    token_type: Some("refresh_token".to_string()),
+                    org_id: Some(rt.org_id.to_string()),
+                });
+            }
+        }
+
+        Ok(IntrospectResponse {
+            active: false,
+            scope: None,
+            client_id: None,
+            sub: None,
+            iss: None,
+            exp: None,
+            iat: None,
+            token_type: None,
+            org_id: None,
+        })
+    }
+
+    pub async fn userinfo(&self, access_token: &str) -> Result<UserInfoResponse, DomainError> {
+        let issuer = self.config.issuer();
+        let claims = self
+            .keys
+            .verify_jwt::<AccessTokenClaims>(access_token, &issuer)
+            .await?;
+
+        if claims.token_use != "access" {
+            return Err(DomainError::Unauthorized("invalid token type".to_string()));
+        }
+
+        let scopes = parse_scope_list(Some(&claims.scope));
+        if !scopes.iter().any(|s| s == "openid") {
+            return Err(DomainError::AccessDenied(
+                "openid scope is required for userinfo".to_string(),
+            ));
+        }
+
+        let user_id: UserId = claims
+            .sub
+            .parse()
+            .map_err(|_| DomainError::Unauthorized("token does not represent a user".to_string()))?;
+
+        let user = self
+            .storage
+            .users
+            .get_by_id(user_id)
+            .await?
+            .ok_or_else(|| DomainError::Unauthorized("user not found".to_string()))?;
+
+        if !user.active {
+            return Err(DomainError::Unauthorized("user is inactive".to_string()));
+        }
+
+        let include_profile = scopes.iter().any(|s| s == "profile");
+        let include_email = scopes.iter().any(|s| s == "email");
+
+        Ok(UserInfoResponse {
+            sub: user.id.to_string(),
+            org_id: user.org_id.to_string(),
+            preferred_username: include_profile.then_some(user.username),
+            name: if include_profile {
+                user.display_name
+            } else {
+                None
+            },
+            email: include_email.then_some(user.email),
+            email_verified: include_email.then_some(user.email_verified),
+            roles: claims.roles,
+        })
+    }
+
+    pub async fn verify_access_token(&self, token: &str) -> Result<AccessTokenClaims, DomainError> {
+        let issuer = self.config.issuer();
+        let claims = self
+            .keys
+            .verify_jwt::<AccessTokenClaims>(token, &issuer)
+            .await?;
+        if claims.token_use != "access" {
+            return Err(DomainError::Unauthorized("invalid token type".to_string()));
+        }
+        Ok(claims)
+    }
+
+    async fn issue_user_access_token(
+        &self,
+        sub: &str,
+        client: &OAuthClient,
+        scope: &str,
+        roles: Vec<String>,
+    ) -> Result<String, DomainError> {
+        let now = Utc::now();
+        let exp = now + Duration::seconds(self.config.tokens.access_token_ttl_secs as i64);
+        let claims = AccessTokenClaims {
+            iss: self.config.issuer(),
+            sub: sub.to_string(),
+            aud: client.client_id.clone(),
+            exp: exp.timestamp(),
+            iat: now.timestamp(),
+            jti: Uuid::now_v7().to_string(),
+            client_id: client.client_id.clone(),
+            org_id: client.org_id.to_string(),
+            scope: scope.to_string(),
+            token_use: "access".to_string(),
+            roles,
+        };
+        self.keys.sign_jwt(&claims).await
+    }
+
+    async fn issue_id_token(
+        &self,
+        user: &crate::domain::user::User,
+        client: &OAuthClient,
+        scopes: &[String],
+        nonce: Option<String>,
+        roles: Vec<String>,
+    ) -> Result<String, DomainError> {
+        let now = Utc::now();
+        let exp = now + Duration::seconds(self.config.tokens.id_token_ttl_secs as i64);
+        let include_profile = scopes.iter().any(|s| s == "profile");
+        let include_email = scopes.iter().any(|s| s == "email");
+
+        let claims = IdTokenClaims {
+            iss: self.config.issuer(),
+            sub: user.id.to_string(),
+            aud: client.client_id.clone(),
+            exp: exp.timestamp(),
+            iat: now.timestamp(),
+            auth_time: now.timestamp(),
+            org_id: user.org_id.to_string(),
+            nonce,
+            email: include_email.then(|| user.email.clone()),
+            email_verified: include_email.then_some(user.email_verified),
+            preferred_username: include_profile.then(|| user.username.clone()),
+            name: if include_profile {
+                user.display_name.clone()
+            } else {
+                None
+            },
+            roles,
+        };
+        self.keys.sign_jwt(&claims).await
+    }
+}
+
+pub fn parse_scope_list(scope: Option<&str>) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(raw) = scope {
+        for part in raw.split_whitespace() {
+            if !part.is_empty() && !out.iter().any(|existing| existing == part) {
+                out.push(part.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn build_redirect_with_code(
+    redirect_uri: &str,
+    code: &str,
+    state: Option<&str>,
+) -> Result<String, DomainError> {
+    let mut url = Url::parse(redirect_uri)
+        .map_err(|e| DomainError::InvalidRequest(format!("invalid redirect_uri: {e}")))?;
+    {
+        let mut pairs = url.query_pairs_mut();
+        pairs.append_pair("code", code);
+        if let Some(st) = state {
+            pairs.append_pair("state", st);
+        }
+    }
+    Ok(url.into())
+}

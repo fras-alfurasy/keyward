@@ -1,0 +1,340 @@
+use crate::api::error::OAuthError;
+use crate::api::middleware::{
+    extract_basic_auth, extract_bearer_token, extract_csrf_header, extract_request_meta,
+    extract_session_cookie,
+};
+use crate::core::crypto::constant_time_eq;
+use crate::core::oidc::AuthorizeParams;
+use crate::core::CoreServices;
+use crate::domain::error::DomainError;
+use axum::extract::{Form, Query, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::Json;
+use serde::Deserialize;
+use serde_json::json;
+use url::Url;
+
+pub async fn discovery(State(core): State<CoreServices>) -> impl IntoResponse {
+    Json(core.oidc.discovery_document().await)
+}
+
+pub async fn jwks(State(core): State<CoreServices>) -> impl IntoResponse {
+    Json(core.oidc.jwks().await)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AuthorizeQuery {
+    pub response_type: String,
+    pub client_id: String,
+    pub redirect_uri: String,
+    pub scope: Option<String>,
+    pub state: Option<String>,
+    pub nonce: Option<String>,
+    pub code_challenge: Option<String>,
+    pub code_challenge_method: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AuthorizeForm {
+    pub response_type: String,
+    pub client_id: String,
+    pub redirect_uri: String,
+    pub scope: Option<String>,
+    pub state: Option<String>,
+    pub nonce: Option<String>,
+    pub code_challenge: Option<String>,
+    pub code_challenge_method: Option<String>,
+    pub csrf_token: Option<String>,
+    pub approve: Option<bool>,
+}
+
+pub async fn authorize_get(
+    State(core): State<CoreServices>,
+    headers: HeaderMap,
+    Query(query): Query<AuthorizeQuery>,
+) -> Result<Response, OAuthError> {
+    let params = AuthorizeParams {
+        response_type: query.response_type,
+        client_id: query.client_id,
+        redirect_uri: query.redirect_uri,
+        scope: query.scope,
+        state: query.state,
+        nonce: query.nonce,
+        code_challenge: query.code_challenge,
+        code_challenge_method: query.code_challenge_method,
+    };
+
+    let validated = core.oidc.validate_authorize_request(&params).await?;
+
+    let Some(raw_session) = extract_session_cookie(&headers) else {
+        return Ok((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({
+                "error": "login_required",
+                "error_description": "user authentication is required before authorizing this client",
+                "authorization_request": validated,
+            })),
+        )
+            .into_response());
+    };
+
+    let session = core
+        .auth
+        .get_active_session(&raw_session)
+        .await
+        .map_err(|_| DomainError::Unauthorized("session expired or invalid".to_string()))?;
+
+    let redirect_to = core
+        .oidc
+        .issue_authorization_code(
+            &validated,
+            session.user_id,
+            session.org_id,
+            extract_request_meta(&headers),
+        )
+        .await?;
+
+    Ok(Redirect::to(&redirect_to).into_response())
+}
+
+pub async fn authorize_post(
+    State(core): State<CoreServices>,
+    headers: HeaderMap,
+    Form(form): Form<AuthorizeForm>,
+) -> Result<Response, OAuthError> {
+    let params = AuthorizeParams {
+        response_type: form.response_type,
+        client_id: form.client_id,
+        redirect_uri: form.redirect_uri,
+        scope: form.scope,
+        state: form.state,
+        nonce: form.nonce,
+        code_challenge: form.code_challenge,
+        code_challenge_method: form.code_challenge_method,
+    };
+
+    let validated = core.oidc.validate_authorize_request(&params).await?;
+
+    let raw_session = extract_session_cookie(&headers).ok_or_else(|| {
+        DomainError::Unauthorized("active user session cookie is required".to_string())
+    })?;
+    let session = core.auth.get_active_session(&raw_session).await?;
+
+    let provided_csrf = form
+        .csrf_token
+        .as_deref()
+        .or_else(|| extract_csrf_header(&headers))
+        .ok_or_else(|| DomainError::AccessDenied("missing CSRF token".to_string()))?;
+
+    if !constant_time_eq(provided_csrf.as_bytes(), session.csrf_token.as_bytes()) {
+        return Err(OAuthError(DomainError::AccessDenied(
+            "invalid CSRF token".to_string(),
+        )));
+    }
+
+    if form.approve == Some(false) {
+        let mut url = Url::parse(&validated.redirect_uri)
+            .map_err(|e| DomainError::InvalidRequest(format!("invalid redirect_uri: {e}")))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("error", "access_denied");
+            pairs.append_pair("error_description", "resource owner denied the request");
+            if let Some(st) = &validated.state {
+                pairs.append_pair("state", st);
+            }
+        }
+        return Ok(Redirect::to(url.as_str()).into_response());
+    }
+
+    let redirect_to = core
+        .oidc
+        .issue_authorization_code(
+            &validated,
+            session.user_id,
+            session.org_id,
+            extract_request_meta(&headers),
+        )
+        .await?;
+
+    Ok(Redirect::to(&redirect_to).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TokenRequestForm {
+    pub grant_type: String,
+    pub code: Option<String>,
+    pub redirect_uri: Option<String>,
+    pub code_verifier: Option<String>,
+    pub refresh_token: Option<String>,
+    pub scope: Option<String>,
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+}
+
+pub async fn token(
+    State(core): State<CoreServices>,
+    headers: HeaderMap,
+    Form(form): Form<TokenRequestForm>,
+) -> Result<Response, OAuthError> {
+    let (client_id, client_secret) =
+        resolve_client_credentials(&headers, form.client_id.as_deref(), form.client_secret.as_deref())?;
+    let client = core
+        .oidc
+        .authenticate_client(client_id.as_deref(), client_secret.as_deref())
+        .await?;
+
+    let meta = extract_request_meta(&headers);
+    let token_resp = match form.grant_type.as_str() {
+        "authorization_code" => {
+            let code = form.code.as_deref().ok_or_else(|| {
+                DomainError::InvalidRequest("missing required parameter 'code'".to_string())
+            })?;
+            let redirect_uri = form.redirect_uri.as_deref().ok_or_else(|| {
+                DomainError::InvalidRequest("missing required parameter 'redirect_uri'".to_string())
+            })?;
+            let code_verifier = form.code_verifier.as_deref().ok_or_else(|| {
+                DomainError::InvalidRequest(
+                    "missing required PKCE parameter 'code_verifier'".to_string(),
+                )
+            })?;
+            core.oidc
+                .exchange_authorization_code(&client, code, redirect_uri, code_verifier, meta)
+                .await?
+        }
+        "client_credentials" => {
+            core.oidc
+                .client_credentials_grant(&client, form.scope.as_deref(), meta)
+                .await?
+        }
+        "refresh_token" => {
+            let rt = form.refresh_token.as_deref().ok_or_else(|| {
+                DomainError::InvalidRequest(
+                    "missing required parameter 'refresh_token'".to_string(),
+                )
+            })?;
+            core.oidc
+                .refresh_token_grant(&client, rt, form.scope.as_deref(), meta)
+                .await?
+        }
+        other => {
+            return Err(OAuthError(DomainError::UnsupportedGrantType(format!(
+                "grant_type '{other}' is not supported"
+            ))));
+        }
+    };
+
+    let mut resp = Json(token_resp).into_response();
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp.headers_mut()
+        .insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
+    Ok(resp)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RevokeRequestForm {
+    pub token: String,
+    #[allow(dead_code)]
+    pub token_type_hint: Option<String>,
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+}
+
+pub async fn revoke(
+    State(core): State<CoreServices>,
+    headers: HeaderMap,
+    Form(form): Form<RevokeRequestForm>,
+) -> Result<StatusCode, OAuthError> {
+    let (client_id, client_secret) =
+        resolve_client_credentials(&headers, form.client_id.as_deref(), form.client_secret.as_deref())?;
+    let client = core
+        .oidc
+        .authenticate_client(client_id.as_deref(), client_secret.as_deref())
+        .await?;
+
+    core.oidc
+        .revoke_token(&client, &form.token, extract_request_meta(&headers))
+        .await?;
+
+    Ok(StatusCode::OK)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct IntrospectRequestForm {
+    pub token: String,
+    #[allow(dead_code)]
+    pub token_type_hint: Option<String>,
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+}
+
+pub async fn introspect(
+    State(core): State<CoreServices>,
+    headers: HeaderMap,
+    Form(form): Form<IntrospectRequestForm>,
+) -> Result<Response, OAuthError> {
+    let (client_id, client_secret) =
+        resolve_client_credentials(&headers, form.client_id.as_deref(), form.client_secret.as_deref())?;
+    let client = core
+        .oidc
+        .authenticate_client(client_id.as_deref(), client_secret.as_deref())
+        .await?;
+
+    if client.client_type != crate::domain::oauth::ClientType::Confidential {
+        return Err(OAuthError(DomainError::UnauthorizedClient(
+            "token introspection requires a confidential client".to_string(),
+        )));
+    }
+
+    let result = core.oidc.introspect_token(&form.token).await?;
+    let mut resp = Json(result).into_response();
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(resp)
+}
+
+pub async fn userinfo(
+    State(core): State<CoreServices>,
+    headers: HeaderMap,
+) -> Result<Response, OAuthError> {
+    let access_token = extract_bearer_token(&headers).ok_or_else(|| {
+        DomainError::Unauthorized("missing Bearer access token".to_string())
+    })?;
+
+    let info = core.oidc.userinfo(access_token).await?;
+    let mut resp = Json(info).into_response();
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(resp)
+}
+
+fn resolve_client_credentials(
+    headers: &HeaderMap,
+    body_client_id: Option<&str>,
+    body_client_secret: Option<&str>,
+) -> Result<(Option<String>, Option<String>), DomainError> {
+    let basic = extract_basic_auth(headers)?;
+    match (basic, body_client_id, body_client_secret) {
+        (Some((basic_id, _)), Some(body_id), Some(_)) => {
+            if basic_id != body_id {
+                return Err(DomainError::InvalidRequest(
+                    "multiple conflicting client authentication methods provided".to_string(),
+                ));
+            }
+            Err(DomainError::InvalidRequest(
+                "client must not use both Basic auth and body client_secret".to_string(),
+            ))
+        }
+        (Some((basic_id, basic_secret)), Some(body_id), None) => {
+            if basic_id != body_id {
+                return Err(DomainError::InvalidRequest(
+                    "client_id in body does not match Basic auth".to_string(),
+                ));
+            }
+            Ok((Some(basic_id), Some(basic_secret)))
+        }
+        (Some((basic_id, basic_secret)), None, _) => Ok((Some(basic_id), Some(basic_secret))),
+        (None, id, secret) => Ok((id.map(str::to_string), secret.map(str::to_string))),
+    }
+}

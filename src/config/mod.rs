@@ -1,0 +1,246 @@
+pub mod gitops;
+
+use crate::domain::oauth::SigningAlgorithm;
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use url::Url;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppConfig {
+    pub listen_addr: SocketAddr,
+    pub database_url: String,
+    pub issuer_url: Url,
+    pub admin_api_key: Option<String>,
+    pub signing_algorithm: SigningAlgorithm,
+    pub signing_key_path: Option<PathBuf>,
+    pub signing_key_kid: Option<String>,
+    pub tokens: TokenConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TokenConfig {
+    /// Short-lived access token TTL in seconds (enforced 300..=900).
+    pub access_token_ttl_secs: u64,
+    pub id_token_ttl_secs: u64,
+    pub refresh_token_ttl_secs: u64,
+    pub auth_code_ttl_secs: u64,
+    pub session_ttl_secs: u64,
+}
+
+impl Default for TokenConfig {
+    fn default() -> Self {
+        Self {
+            access_token_ttl_secs: 600,
+            id_token_ttl_secs: 600,
+            refresh_token_ttl_secs: 2_592_000,
+            auth_code_ttl_secs: 120,
+            session_ttl_secs: 86_400,
+        }
+    }
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            listen_addr: SocketAddr::from(([127, 0, 0, 1], 8080)),
+            database_url: default_database_url(),
+            issuer_url: Url::parse("http://127.0.0.1:8080").expect("valid default issuer URL"),
+            admin_api_key: None,
+            signing_algorithm: SigningAlgorithm::EdDSA,
+            signing_key_path: None,
+            signing_key_kid: None,
+            tokens: TokenConfig::default(),
+        }
+    }
+}
+
+fn default_database_url() -> String {
+    #[cfg(feature = "sqlite")]
+    {
+        "sqlite://keyward.db?mode=rwc".to_string()
+    }
+    #[cfg(all(not(feature = "sqlite"), feature = "postgres"))]
+    {
+        "postgres://postgres:postgres@127.0.0.1:5432/keyward".to_string()
+    }
+    #[cfg(all(not(feature = "sqlite"), not(feature = "postgres")))]
+    {
+        compile_error!("Enable at least one database feature: `sqlite` or `postgres`.");
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PartialAppConfig {
+    listen_addr: Option<SocketAddr>,
+    database_url: Option<String>,
+    issuer_url: Option<Url>,
+    admin_api_key: Option<String>,
+    signing_algorithm: Option<SigningAlgorithm>,
+    signing_key_path: Option<PathBuf>,
+    signing_key_kid: Option<String>,
+    tokens: Option<PartialTokenConfig>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PartialTokenConfig {
+    access_token_ttl_secs: Option<u64>,
+    id_token_ttl_secs: Option<u64>,
+    refresh_token_ttl_secs: Option<u64>,
+    auth_code_ttl_secs: Option<u64>,
+    session_ttl_secs: Option<u64>,
+}
+
+impl AppConfig {
+    pub fn load(config_file: Option<&Path>) -> Result<Self> {
+        let mut cfg = Self::default();
+
+        if let Some(path) = config_file {
+            let raw = std::fs::read_to_string(path)
+                .with_context(|| format!("failed to read config file '{}'", path.display()))?;
+            let file_cfg: PartialAppConfig = toml::from_str(&raw)
+                .with_context(|| format!("failed to parse TOML config '{}'", path.display()))?;
+            cfg.apply_partial(file_cfg);
+        }
+
+        cfg.apply_env()?;
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    fn apply_partial(&mut self, partial: PartialAppConfig) {
+        if let Some(v) = partial.listen_addr {
+            self.listen_addr = v;
+        }
+        if let Some(v) = partial.database_url {
+            self.database_url = v;
+        }
+        if let Some(v) = partial.issuer_url {
+            self.issuer_url = v;
+        }
+        if let Some(v) = partial.admin_api_key {
+            self.admin_api_key = Some(v);
+        }
+        if let Some(v) = partial.signing_algorithm {
+            self.signing_algorithm = v;
+        }
+        if let Some(v) = partial.signing_key_path {
+            self.signing_key_path = Some(v);
+        }
+        if let Some(v) = partial.signing_key_kid {
+            self.signing_key_kid = Some(v);
+        }
+        if let Some(tokens) = partial.tokens {
+            if let Some(v) = tokens.access_token_ttl_secs {
+                self.tokens.access_token_ttl_secs = v;
+            }
+            if let Some(v) = tokens.id_token_ttl_secs {
+                self.tokens.id_token_ttl_secs = v;
+            }
+            if let Some(v) = tokens.refresh_token_ttl_secs {
+                self.tokens.refresh_token_ttl_secs = v;
+            }
+            if let Some(v) = tokens.auth_code_ttl_secs {
+                self.tokens.auth_code_ttl_secs = v;
+            }
+            if let Some(v) = tokens.session_ttl_secs {
+                self.tokens.session_ttl_secs = v;
+            }
+        }
+    }
+
+    fn apply_env(&mut self) -> Result<()> {
+        if let Ok(v) = std::env::var("KEYWARD_LISTEN_ADDR") {
+            self.listen_addr = v
+                .parse()
+                .with_context(|| format!("invalid KEYWARD_LISTEN_ADDR '{v}'"))?;
+        }
+        if let Ok(v) = std::env::var("KEYWARD_DATABASE_URL") {
+            self.database_url = v;
+        }
+        if let Ok(v) = std::env::var("KEYWARD_ISSUER_URL") {
+            self.issuer_url = Url::parse(&v)
+                .with_context(|| format!("invalid KEYWARD_ISSUER_URL '{v}'"))?;
+        }
+        if let Ok(v) = std::env::var("KEYWARD_ADMIN_API_KEY") {
+            if !v.is_empty() {
+                self.admin_api_key = Some(v);
+            }
+        }
+        if let Ok(v) = std::env::var("KEYWARD_SIGNING_ALGORITHM") {
+            self.signing_algorithm = SigningAlgorithm::from_str(&v)
+                .map_err(|e| anyhow::anyhow!("{e}"))
+                .with_context(|| format!("invalid KEYWARD_SIGNING_ALGORITHM '{v}'"))?;
+        }
+        if let Ok(v) = std::env::var("KEYWARD_SIGNING_KEY_PATH") {
+            if !v.is_empty() {
+                self.signing_key_path = Some(PathBuf::from(v));
+            }
+        }
+        if let Ok(v) = std::env::var("KEYWARD_SIGNING_KEY_KID") {
+            if !v.is_empty() {
+                self.signing_key_kid = Some(v);
+            }
+        }
+        if let Ok(v) = std::env::var("KEYWARD_ACCESS_TOKEN_TTL_SECS") {
+            self.tokens.access_token_ttl_secs = v.parse()?;
+        }
+        if let Ok(v) = std::env::var("KEYWARD_ID_TOKEN_TTL_SECS") {
+            self.tokens.id_token_ttl_secs = v.parse()?;
+        }
+        if let Ok(v) = std::env::var("KEYWARD_REFRESH_TOKEN_TTL_SECS") {
+            self.tokens.refresh_token_ttl_secs = v.parse()?;
+        }
+        if let Ok(v) = std::env::var("KEYWARD_AUTH_CODE_TTL_SECS") {
+            self.tokens.auth_code_ttl_secs = v.parse()?;
+        }
+        if let Ok(v) = std::env::var("KEYWARD_SESSION_TTL_SECS") {
+            self.tokens.session_ttl_secs = v.parse()?;
+        }
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if !(300..=900).contains(&self.tokens.access_token_ttl_secs) {
+            bail!(
+                "access_token_ttl_secs must be between 300 and 900 seconds (5-15 min), got {}",
+                self.tokens.access_token_ttl_secs
+            );
+        }
+        if !(60..=3600).contains(&self.tokens.id_token_ttl_secs) {
+            bail!("id_token_ttl_secs must be between 60 and 3600 seconds");
+        }
+        if self.tokens.refresh_token_ttl_secs < 60 {
+            bail!("refresh_token_ttl_secs must be at least 60 seconds");
+        }
+        if !(30..=600).contains(&self.tokens.auth_code_ttl_secs) {
+            bail!("auth_code_ttl_secs must be between 30 and 600 seconds");
+        }
+        if self.tokens.session_ttl_secs < 60 {
+            bail!("session_ttl_secs must be at least 60 seconds");
+        }
+        if self.database_url.trim().is_empty() {
+            bail!("database_url cannot be empty");
+        }
+        Ok(())
+    }
+
+    /// Canonical issuer string without trailing slash (RFC 8414 / OIDC Core).
+    pub fn issuer(&self) -> String {
+        self.issuer_url.as_str().trim_end_matches('/').to_string()
+    }
+
+    /// Whether session cookies must carry the `Secure` attribute.
+    /// True everywhere except explicit localhost HTTP development.
+    pub fn secure_cookies(&self) -> bool {
+        if self.issuer_url.scheme() == "https" {
+            return true;
+        }
+        !matches!(
+            self.issuer_url.host_str(),
+            Some("localhost") | Some("127.0.0.1") | Some("::1") | Some("[::1]")
+        )
+    }
+}

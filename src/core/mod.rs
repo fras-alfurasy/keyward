@@ -1,0 +1,75 @@
+pub mod audit;
+pub mod auth;
+pub mod crypto;
+pub mod gitops;
+pub mod keys;
+pub mod oidc;
+pub mod passkey;
+pub mod totp;
+
+use crate::config::AppConfig;
+use crate::core::audit::AuditService;
+use crate::core::auth::AuthService;
+use crate::core::gitops::GitOpsService;
+use crate::core::keys::KeyManager;
+use crate::core::oidc::OidcService;
+use crate::core::passkey::PasskeyService;
+use crate::core::totp::TotpService;
+use crate::storage::Storage;
+use anyhow::Result;
+use std::sync::Arc;
+
+#[derive(Clone)]
+pub struct CoreServices {
+    pub config: Arc<AppConfig>,
+    pub storage: Storage,
+    pub keys: Arc<KeyManager>,
+    pub audit: AuditService,
+    pub auth: AuthService,
+    pub oidc: OidcService,
+    pub passkeys: PasskeyService,
+    pub totp: TotpService,
+    pub gitops: GitOpsService,
+}
+
+impl CoreServices {
+    pub async fn initialize(config: AppConfig, storage: Storage) -> Result<Self> {
+        let config = Arc::new(config);
+        let audit = AuditService::new(storage.audit_logs.clone());
+        let keys = Arc::new(
+            KeyManager::initialize(
+                &config,
+                storage.signing_keys.clone(),
+                audit.clone(),
+            )
+            .await?,
+        );
+        let auth = AuthService::new(config.clone(), storage.clone(), audit.clone());
+        let oidc = OidcService::new(
+            config.clone(),
+            storage.clone(),
+            keys.clone(),
+            audit.clone(),
+        );
+        let passkeys = PasskeyService::new(
+            config.clone(),
+            storage.clone(),
+            auth.clone(),
+            audit.clone(),
+        );
+        let totp = TotpService::new(storage.clone(), audit.clone());
+        let gitops = GitOpsService::new(storage.clone(), audit.clone());
+
+        Ok(Self {
+            config,
+            storage,
+            keys,
+            audit,
+            auth,
+            oidc,
+            passkeys,
+            totp,
+            gitops,
+        })
+    }
+}

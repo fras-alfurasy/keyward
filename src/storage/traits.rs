@@ -1,0 +1,207 @@
+use crate::domain::audit::{AuditLogEntry, AuditLogFilter, AuditLogPage};
+use crate::domain::error::DomainError;
+use crate::domain::ids::{
+    BackupCodeId, OAuthClientRecordId, OrgId, PasskeyRecordId, ProjectId, RefreshTokenId, RoleId,
+    SessionId, TokenFamilyId, UserId, WebAuthnChallengeId,
+};
+use crate::domain::oauth::{AuthorizationCode, OAuthClient, RefreshToken, SigningKeyRecord};
+use crate::domain::org::{Organization, Project};
+use crate::domain::rbac::{Role, UserRole};
+use crate::domain::session::Session;
+use crate::domain::user::{
+    User, UserBackupCode, UserCredential, UserPasskey, UserTotp, WebAuthnChallenge,
+};
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+
+#[async_trait]
+pub trait OrgRepository: Send + Sync {
+    async fn create(&self, org: &Organization) -> Result<(), DomainError>;
+    async fn get_by_id(&self, id: OrgId) -> Result<Option<Organization>, DomainError>;
+    async fn get_by_slug(&self, slug: &str) -> Result<Option<Organization>, DomainError>;
+    async fn list(&self) -> Result<Vec<Organization>, DomainError>;
+    async fn update(&self, org: &Organization) -> Result<(), DomainError>;
+    async fn delete(&self, id: OrgId) -> Result<bool, DomainError>;
+}
+
+#[async_trait]
+pub trait ProjectRepository: Send + Sync {
+    async fn create(&self, project: &Project) -> Result<(), DomainError>;
+    async fn get_by_id(&self, id: ProjectId) -> Result<Option<Project>, DomainError>;
+    async fn get_by_slug(&self, org_id: OrgId, slug: &str) -> Result<Option<Project>, DomainError>;
+    async fn list_by_org(&self, org_id: OrgId) -> Result<Vec<Project>, DomainError>;
+    async fn update(&self, project: &Project) -> Result<(), DomainError>;
+    async fn delete(&self, id: ProjectId) -> Result<bool, DomainError>;
+}
+
+#[async_trait]
+pub trait UserRepository: Send + Sync {
+    async fn create_with_credential(
+        &self,
+        user: &User,
+        credential: Option<&UserCredential>,
+    ) -> Result<(), DomainError>;
+    async fn get_by_id(&self, id: UserId) -> Result<Option<User>, DomainError>;
+    async fn get_by_email(
+        &self,
+        org_id: OrgId,
+        email: &str,
+    ) -> Result<Option<User>, DomainError>;
+    async fn get_by_username(
+        &self,
+        org_id: OrgId,
+        username: &str,
+    ) -> Result<Option<User>, DomainError>;
+    async fn list_by_org(&self, org_id: OrgId) -> Result<Vec<User>, DomainError>;
+    async fn update(&self, user: &User) -> Result<(), DomainError>;
+    async fn delete(&self, id: UserId) -> Result<bool, DomainError>;
+    async fn get_credential(&self, user_id: UserId) -> Result<Option<UserCredential>, DomainError>;
+    async fn upsert_credential(&self, credential: &UserCredential) -> Result<(), DomainError>;
+}
+
+#[async_trait]
+pub trait RoleRepository: Send + Sync {
+    async fn create(&self, role: &Role) -> Result<(), DomainError>;
+    async fn get_by_id(&self, id: RoleId) -> Result<Option<Role>, DomainError>;
+    async fn get_by_name(
+        &self,
+        project_id: ProjectId,
+        name: &str,
+    ) -> Result<Option<Role>, DomainError>;
+    async fn list_by_project(&self, project_id: ProjectId) -> Result<Vec<Role>, DomainError>;
+    async fn update_description(
+        &self,
+        id: RoleId,
+        description: Option<&str>,
+    ) -> Result<(), DomainError>;
+    async fn delete(&self, id: RoleId) -> Result<bool, DomainError>;
+    async fn assign_user(&self, user_role: &UserRole) -> Result<(), DomainError>;
+    async fn revoke_user(&self, user_id: UserId, role_id: RoleId) -> Result<bool, DomainError>;
+    async fn list_user_roles(
+        &self,
+        user_id: UserId,
+        project_id: Option<ProjectId>,
+    ) -> Result<Vec<Role>, DomainError>;
+}
+
+#[async_trait]
+pub trait ClientRepository: Send + Sync {
+    async fn create(&self, client: &OAuthClient) -> Result<(), DomainError>;
+    async fn get_by_id(&self, id: OAuthClientRecordId) -> Result<Option<OAuthClient>, DomainError>;
+    async fn get_by_client_id(&self, client_id: &str) -> Result<Option<OAuthClient>, DomainError>;
+    async fn list_by_project(&self, project_id: ProjectId) -> Result<Vec<OAuthClient>, DomainError>;
+    async fn update(&self, client: &OAuthClient) -> Result<(), DomainError>;
+    async fn delete(&self, id: OAuthClientRecordId) -> Result<bool, DomainError>;
+}
+
+#[async_trait]
+pub trait AuthCodeRepository: Send + Sync {
+    async fn create(&self, code: &AuthorizationCode) -> Result<(), DomainError>;
+    async fn get_by_hash(&self, code_hash: &str) -> Result<Option<AuthorizationCode>, DomainError>;
+    /// Atomically marks an unused authorization code as used. Returns `true` if marked, `false` if already used or missing.
+    async fn mark_used(&self, code_hash: &str, used_at: DateTime<Utc>)
+        -> Result<bool, DomainError>;
+}
+
+#[async_trait]
+pub trait RefreshTokenRepository: Send + Sync {
+    async fn create(&self, token: &RefreshToken) -> Result<(), DomainError>;
+    async fn get_by_hash(&self, token_hash: &str) -> Result<Option<RefreshToken>, DomainError>;
+    /// Atomically rotates an active refresh token by marking it replaced & revoked and inserting the successor.
+    /// Returns `true` if rotation succeeded, `false` if the old token was already rotated/revoked (indicating reuse!).
+    async fn rotate(
+        &self,
+        old_id: RefreshTokenId,
+        new_token: &RefreshToken,
+        rotated_at: DateTime<Utc>,
+    ) -> Result<bool, DomainError>;
+    async fn revoke_by_id(
+        &self,
+        id: RefreshTokenId,
+        revoked_at: DateTime<Utc>,
+    ) -> Result<bool, DomainError>;
+    async fn revoke_family(
+        &self,
+        family_id: TokenFamilyId,
+        revoked_at: DateTime<Utc>,
+    ) -> Result<u64, DomainError>;
+}
+
+#[async_trait]
+pub trait SessionRepository: Send + Sync {
+    async fn create(&self, session: &Session) -> Result<(), DomainError>;
+    async fn get_by_token_hash(&self, token_hash: &str) -> Result<Option<Session>, DomainError>;
+    async fn revoke(&self, id: SessionId, revoked_at: DateTime<Utc>) -> Result<bool, DomainError>;
+}
+
+#[async_trait]
+pub trait SigningKeyRepository: Send + Sync {
+    async fn create(&self, key: &SigningKeyRecord) -> Result<(), DomainError>;
+    async fn get_active(&self) -> Result<Option<SigningKeyRecord>, DomainError>;
+    async fn list_all(&self) -> Result<Vec<SigningKeyRecord>, DomainError>;
+    async fn retire_all_active(&self, retired_at: DateTime<Utc>) -> Result<u64, DomainError>;
+}
+
+/// Strictly append-only audit log repository. No update or delete methods are permitted.
+#[async_trait]
+pub trait AuditLogRepository: Send + Sync {
+    async fn insert(&self, entry: &AuditLogEntry) -> Result<(), DomainError>;
+    async fn list(
+        &self,
+        org_id: Option<OrgId>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<AuditLogEntry>, DomainError>;
+    async fn query(&self, filter: &AuditLogFilter) -> Result<AuditLogPage, DomainError>;
+}
+
+#[async_trait]
+pub trait PasskeyRepository: Send + Sync {
+    async fn create_passkey(&self, passkey: &UserPasskey) -> Result<(), DomainError>;
+    async fn list_user_passkeys(&self, user_id: UserId) -> Result<Vec<UserPasskey>, DomainError>;
+    async fn update_passkey_state(
+        &self,
+        id: PasskeyRecordId,
+        passkey_json: &serde_json::Value,
+        last_used_at: DateTime<Utc>,
+    ) -> Result<(), DomainError>;
+    async fn delete_passkey(
+        &self,
+        id: PasskeyRecordId,
+        user_id: UserId,
+    ) -> Result<bool, DomainError>;
+    async fn create_challenge(&self, challenge: &WebAuthnChallenge) -> Result<(), DomainError>;
+    async fn get_challenge(
+        &self,
+        id: WebAuthnChallengeId,
+    ) -> Result<Option<WebAuthnChallenge>, DomainError>;
+    async fn mark_challenge_used(
+        &self,
+        id: WebAuthnChallengeId,
+        used_at: DateTime<Utc>,
+    ) -> Result<bool, DomainError>;
+}
+
+#[async_trait]
+pub trait TotpRepository: Send + Sync {
+    async fn upsert_totp_and_replace_backup_codes(
+        &self,
+        totp: &UserTotp,
+        backup_codes: &[UserBackupCode],
+    ) -> Result<(), DomainError>;
+    async fn get_totp(&self, user_id: UserId) -> Result<Option<UserTotp>, DomainError>;
+    async fn enable_totp(
+        &self,
+        user_id: UserId,
+        verified_at: DateTime<Utc>,
+    ) -> Result<bool, DomainError>;
+    async fn list_unused_backup_codes(
+        &self,
+        user_id: UserId,
+    ) -> Result<Vec<UserBackupCode>, DomainError>;
+    async fn mark_backup_code_used(
+        &self,
+        id: BackupCodeId,
+        used_at: DateTime<Utc>,
+    ) -> Result<bool, DomainError>;
+}
