@@ -35,13 +35,8 @@ fn serve_embedded_file(path: &str) -> Response {
             if let Ok(ct) = HeaderValue::from_str(mime.as_ref()) {
                 resp.headers_mut().insert(header::CONTENT_TYPE, ct);
             }
-            let cache = if path.ends_with(".html") {
-                "no-cache"
-            } else {
-                "public, max-age=3600"
-            };
             resp.headers_mut()
-                .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
             resp
         }
         None => StatusCode::NOT_FOUND.into_response(),
