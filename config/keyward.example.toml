@@ -1,0 +1,23 @@
+# Example Keyward configuration file
+listen_addr = "127.0.0.1:8080"
+database_url = "sqlite://keyward.db?mode=rwc"
+issuer_url = "http://127.0.0.1:8080"
+
+# Protect /api/v1/* management endpoints with a static bootstrap bearer token
+# (replace with a high-entropy secret in production)
+admin_api_key = "change-me-in-production"
+
+# Signing algorithm for auto-generated keys ("EdDSA" or "ES256")
+signing_algorithm = "EdDSA"
+
+# Optional path to an existing PKCS#8 PEM private key (if omitted, Keyward
+# auto-generates an active signing key pair on first boot and persists it)
+# signing_key_path = "/etc/keyward/signing-key.pem"
+
+[tokens]
+# Short-lived access tokens: 5–15 minutes (300–900 seconds)
+access_token_ttl_secs = 600
+id_token_ttl_secs = 600
+refresh_token_ttl_secs = 2592000
+auth_code_ttl_secs = 120
+session_ttl_secs = 86400

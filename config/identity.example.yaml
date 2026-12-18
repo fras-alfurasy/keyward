@@ -1,0 +1,36 @@
+version: 1
+organizations:
+  - slug: acme
+    name: Acme Corporation
+    projects:
+      - slug: core-platform
+        name: Core Platform
+        roles:
+          - name: admin
+            description: Full administrative privileges
+          - name: developer
+            description: Standard engineering access
+        clients:
+          - client_id: acme-spa
+            name: Acme Web Console
+            client_type: public
+            redirect_uris:
+              - https://console.acme.example/callback
+            allowed_scopes:
+              - openid
+              - profile
+              - email
+              - offline_access
+            grant_types:
+              - authorization_code
+              - refresh_token
+          - client_id: acme-billing-worker
+            name: Billing Background Service
+            client_type: confidential
+            # Prefer referencing secrets via env vars in version control:
+            # client_secret_env: ACME_BILLING_CLIENT_SECRET
+            allowed_scopes:
+              - billing:read
+              - billing:write
+            grant_types:
+              - client_credentials
