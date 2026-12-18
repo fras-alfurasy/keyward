@@ -1,0 +1,22 @@
+# Exclude local Rust build artifacts (multi-GB) and non-runtime files from Docker context
+target/
+**/target/
+.git/
+.gitignore
+.agents/
+.env
+.env.*
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+*.pem
+*.key
+docs/
+examples/
+scripts/
+tests/
+README.md
+Makefile
+docker-compose.yml
+Dockerfile
