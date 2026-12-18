@@ -8,7 +8,7 @@
 </head>
 <body>
   <div class="centered-wrap">
-    <div class="card login-card">
+    <div class="card login-card" style="max-width: 520px;">
       <div class="brand">
         <span class="brand-mark">K</span>
         <span>Keyward</span>
@@ -62,11 +62,51 @@
         </div>
       </section>
 
-      <!-- Step 4: Complete -->
+      <!-- Step 4: Signed-in Account Self-Service Portal -->
       <section id="step-complete" class="hidden">
-        <h1>Signed in</h1>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <h1>Account &amp; Security</h1>
+          <button id="btn-logout" type="button" class="secondary">Sign out</button>
+        </div>
         <p class="muted" id="complete-message"></p>
         <pre id="complete-details" class="json"></pre>
+
+        <hr style="border:0; border-top:1px solid var(--border); margin:16px 0;" />
+
+        <h2>Two-Factor Authentication (TOTP)</h2>
+        <p class="muted" id="totp-status-text">Checking TOTP status...</p>
+        <button id="btn-totp-enroll" type="button" class="secondary">Enroll TOTP Authenticator</button>
+
+        <div id="totp-enroll-box" class="hidden" style="margin-top: 12px;">
+          <label>Secret (Base32 — enter in Authenticator app)</label>
+          <pre id="totp-secret" class="json"></pre>
+          <label>otpauth:// URI</label>
+          <pre id="totp-uri" class="json"></pre>
+          <label>Single-Use Backup Recovery Codes (save now)</label>
+          <pre id="totp-backups" class="json"></pre>
+          <form id="form-totp-confirm">
+            <label for="totp-confirm-code">Enter 6-digit code to confirm &amp; enable TOTP</label>
+            <input id="totp-confirm-code" inputmode="numeric" placeholder="123456" required />
+            <button type="submit" class="full">Confirm &amp; Enable TOTP</button>
+          </form>
+        </div>
+
+        <hr style="border:0; border-top:1px solid var(--border); margin:16px 0;" />
+
+        <h2>Test OAuth 2.1 + PKCE Flow</h2>
+        <p class="muted">Run a full browser PKCE <code>S256</code> authorization flow using the seeded <code>acme-web</code> client and inspect the issued JWT tokens.</p>
+        <button id="btn-test-oauth" type="button" class="full">Launch OAuth 2.1 PKCE Flow (acme-web)</button>
+      </section>
+
+      <!-- Step 5: OAuth Callback Token Inspector -->
+      <section id="step-oauth-result" class="hidden">
+        <h1>OAuth 2.1 Tokens Issued</h1>
+        <p class="muted">Authorization code exchanged with PKCE <code>S256</code> verification.</p>
+        <label>Decoded Access Token Claims</label>
+        <pre id="oauth-claims-out" class="json"></pre>
+        <label>/oauth2/userinfo Response</label>
+        <pre id="oauth-userinfo-out" class="json"></pre>
+        <button id="btn-back-login" type="button" class="secondary full">Back to Sign in</button>
       </section>
 
       <div style="margin-top: 18px; text-align: center;">

@@ -1,6 +1,8 @@
 (() => {
   const qs = new URLSearchParams(window.location.search);
   let flowId = null;
+  let csrfToken = null;
+  let currentOrgSlug = qs.get("org_slug") || "acme";
 
   const elAlert = document.getElementById("alert");
   const sections = {
@@ -9,6 +11,7 @@
     totp: document.getElementById("step-totp"),
     consent: document.getElementById("step-consent"),
     complete: document.getElementById("step-complete"),
+    oauthResult: document.getElementById("step-oauth-result"),
   };
 
   function showAlert(msg, kind = "error") {
@@ -43,10 +46,14 @@
   }
 
   async function apiJson(url, opts = {}) {
+    const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+    if (csrfToken && !headers["X-CSRF-Token"]) {
+      headers["X-CSRF-Token"] = csrfToken;
+    }
     const res = await fetch(url, {
       credentials: "same-origin",
-      headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
       ...opts,
+      headers,
     });
     const text = await res.text();
     const data = text ? JSON.parse(text) : null;
@@ -54,6 +61,34 @@
       throw new Error((data && (data.error_description || data.error)) || `HTTP ${res.status}`);
     }
     return data;
+  }
+
+  function base64UrlEncode(bytes) {
+    let bin = "";
+    bytes.forEach((b) => (bin += String.fromCharCode(b)));
+    return btoa(bin).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  }
+
+  function decodeJwtPayload(jwt) {
+    const part = jwt.split(".")[1].replaceAll("-", "+").replaceAll("_", "/");
+    const padded = part + "=".repeat((4 - (part.length % 4)) % 4);
+    return JSON.parse(atob(padded));
+  }
+
+  async function refreshTotpStatus() {
+    const statusEl = document.getElementById("totp-status-text");
+    try {
+      const st = await apiJson("/auth/mfa/totp/status", { method: "GET" });
+      if (st.enabled) {
+        statusEl.textContent = `TOTP MFA is enabled (${st.remaining_backup_codes} unused backup codes remaining).`;
+      } else if (st.enrolled) {
+        statusEl.textContent = "TOTP enrollment started — confirm your 6-digit code to enable.";
+      } else {
+        statusEl.textContent = "TOTP MFA is not enabled yet.";
+      }
+    } catch (err) {
+      statusEl.textContent = `Could not load TOTP status: ${err.message}`;
+    }
   }
 
   function renderFlow(view) {
@@ -75,11 +110,13 @@
         window.location.assign(result.redirect_url);
         return;
       }
+      csrfToken = result.csrf_token || csrfToken;
       document.getElementById("complete-message").textContent =
-        "Your Keyward session is active.";
+        `Signed in as ${view.user ? view.user.email : "user"}. Your session cookie is active.`;
       document.getElementById("complete-details").textContent = JSON.stringify(
         {
           user: view.user ? view.user.email : null,
+          username: view.user ? view.user.username : null,
           completed_factors: view.completed_factors,
           session_id: result.session_id,
         },
@@ -87,12 +124,14 @@
         2
       );
       showStep("complete");
+      refreshTotpStatus();
     }
   }
 
   async function startFlow(orgSlug) {
     try {
       clearAlert();
+      currentOrgSlug = orgSlug;
       const payload = { org_slug: orgSlug };
       const oauth = oauthParamsFromUrl();
       if (oauth) payload.oauth = oauth;
@@ -181,10 +220,144 @@
   document.getElementById("btn-approve").addEventListener("click", () => submitConsent(true));
   document.getElementById("btn-deny").addEventListener("click", () => submitConsent(false));
 
-  // Auto-start if org_slug was passed in URL
-  const initialOrg = qs.get("org_slug");
-  if (initialOrg) {
-    document.getElementById("org-slug").value = initialOrg;
-    startFlow(initialOrg);
+  // Self-service TOTP enrollment
+  document.getElementById("btn-totp-enroll").addEventListener("click", async () => {
+    try {
+      clearAlert();
+      const res = await apiJson("/auth/mfa/totp/enroll", { method: "POST", body: "{}" });
+      document.getElementById("totp-secret").textContent = res.secret_base32;
+      document.getElementById("totp-uri").textContent = res.otpauth_uri;
+      document.getElementById("totp-backups").textContent = res.backup_codes.join("\n");
+      document.getElementById("totp-enroll-box").classList.remove("hidden");
+      showAlert("TOTP secret generated. Add it to your authenticator app and enter a 6-digit code below.", "info");
+    } catch (err) {
+      showAlert(err.message);
+    }
+  });
+
+  document.getElementById("form-totp-confirm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      clearAlert();
+      await apiJson("/auth/mfa/totp/confirm", {
+        method: "POST",
+        body: JSON.stringify({ code: document.getElementById("totp-confirm-code").value.trim() }),
+      });
+      document.getElementById("totp-enroll-box").classList.add("hidden");
+      showAlert("TOTP MFA enabled! Next sign-in will prompt for your 2FA code.", "success");
+      await refreshTotpStatus();
+    } catch (err) {
+      showAlert(err.message);
+    }
+  });
+
+  // Self-service Logout
+  document.getElementById("btn-logout").addEventListener("click", async () => {
+    try {
+      await apiJson("/auth/logout", { method: "POST" });
+      csrfToken = null;
+      flowId = null;
+      showAlert("Signed out successfully.", "success");
+      showStep("start");
+    } catch (err) {
+      showAlert(err.message);
+    }
+  });
+
+  // Built-in OAuth 2.1 + PKCE demo launcher
+  document.getElementById("btn-test-oauth").addEventListener("click", async () => {
+    try {
+      const randomBytes = new Uint8Array(32);
+      crypto.getRandomValues(randomBytes);
+      const verifier = base64UrlEncode(randomBytes);
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+      const challenge = base64UrlEncode(new Uint8Array(digest));
+      const state = base64UrlEncode(crypto.getRandomValues(new Uint8Array(12)));
+      const redirectUri = `${window.location.origin}/login`;
+
+      sessionStorage.setItem("kw_pkce_verifier", verifier);
+      sessionStorage.setItem("kw_pkce_state", state);
+      sessionStorage.setItem("kw_pkce_redirect", redirectUri);
+
+      const authParams = new URLSearchParams({
+        response_type: "code",
+        client_id: "acme-web",
+        redirect_uri: redirectUri,
+        scope: "openid profile email offline_access docs:read docs:write",
+        state,
+        code_challenge: challenge,
+        code_challenge_method: "S256",
+      });
+      // Since session cookie is already active, /oauth2/authorize issues the code immediately
+      window.location.assign(`/oauth2/authorize?${authParams.toString()}`);
+    } catch (err) {
+      showAlert(`PKCE demo requires Web Crypto (localhost/HTTPS): ${err.message}`);
+    }
+  });
+
+  document.getElementById("btn-back-login").addEventListener("click", () => {
+    window.location.assign(`/login?org_slug=${encodeURIComponent(currentOrgSlug)}`);
+  });
+
+  // Handle OAuth 2.1 callback (?code=...&state=...) when testing PKCE in browser
+  async function handleOAuthCallback(code, state) {
+    const expectedState = sessionStorage.getItem("kw_pkce_state");
+    const verifier = sessionStorage.getItem("kw_pkce_verifier");
+    const redirectUri = sessionStorage.getItem("kw_pkce_redirect") || `${window.location.origin}/login`;
+    if (!verifier) {
+      showAlert("Received OAuth code, but no PKCE code_verifier was found in sessionStorage.");
+      return;
+    }
+    if (expectedState && state !== expectedState) {
+      showAlert("OAuth state mismatch — possible CSRF attempt.");
+      return;
+    }
+    try {
+      const form = new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: "acme-web",
+        code,
+        redirect_uri: redirectUri,
+        code_verifier: verifier,
+      });
+      const res = await fetch("/oauth2/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: form.toString(),
+      });
+      const tokens = await res.json();
+      if (!res.ok) {
+        throw new Error(tokens.error_description || tokens.error || `HTTP ${res.status}`);
+      }
+      sessionStorage.removeItem("kw_pkce_verifier");
+      sessionStorage.removeItem("kw_pkce_state");
+
+      const claims = decodeJwtPayload(tokens.access_token);
+      const userinfo = await fetch("/oauth2/userinfo", {
+        headers: { Authorization: `Bearer ${tokens.access_token}` },
+      }).then((r) => r.json());
+
+      document.getElementById("oauth-claims-out").textContent = JSON.stringify(claims, null, 2);
+      document.getElementById("oauth-userinfo-out").textContent = JSON.stringify(userinfo, null, 2);
+      showStep("oauthResult");
+      showAlert("PKCE S256 token exchange succeeded!", "success");
+    } catch (err) {
+      showAlert(err.message);
+    }
+  }
+
+  const callbackCode = qs.get("code");
+  const callbackError = qs.get("error");
+  if (callbackError) {
+    showAlert(`OAuth error: ${callbackError} (${qs.get("error_description") || ""})`);
+    showStep("start");
+  } else if (callbackCode) {
+    handleOAuthCallback(callbackCode, qs.get("state"));
+  } else {
+    const initialOrg = qs.get("org_slug");
+    if (initialOrg) {
+      document.getElementById("org-slug").value = initialOrg;
+      startFlow(initialOrg);
+    }
   }
 })();
