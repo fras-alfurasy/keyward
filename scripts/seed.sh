@@ -6,37 +6,57 @@ ADMIN_KEY="${KEYWARD_ADMIN_API_KEY:-dev-admin-secret}"
 DB_URL="${KEYWARD_DATABASE_URL:-sqlite://keyward.db?mode=rwc}"
 SEED_FILE="${SEED_FILE:-config/seed-identity.yaml}"
 
-if [[ -x "./target/release/keyward" ]]; then
-  BIN="./target/release/keyward"
-elif [[ -x "./target/debug/keyward" ]]; then
-  BIN="./target/debug/keyward"
-else
-  echo "Building keyward binary..."
-  cargo build
-  BIN="./target/debug/keyward"
-fi
-
 echo "==> 1/3 Applying declarative GitOps seed manifest (${SEED_FILE})..."
-KEYWARD_DATABASE_URL="${DB_URL}" "${BIN}" config apply --file "${SEED_FILE}"
+if [[ "${SEED_TARGET:-auto}" == "docker" ]] || (
+  [[ "${SEED_TARGET:-auto}" == "auto" ]] &&
+  command -v docker >/dev/null 2>&1 &&
+  docker compose ps --status running --services 2>/dev/null | grep -qx "keyward"
+); then
+  echo "    (detected running Docker Compose 'keyward' service — applying inside container against PostgreSQL)"
+  CONTAINER_FILE="/app/${SEED_FILE#./}"
+  docker compose exec -T keyward keyward config apply --file "${CONTAINER_FILE}"
+else
+  if [[ -x "./target/release/keyward" ]]; then
+    BIN="./target/release/keyward"
+  elif [[ -x "./target/debug/keyward" ]]; then
+    BIN="./target/debug/keyward"
+  else
+    echo "Building keyward binary..."
+    cargo build
+    BIN="./target/debug/keyward"
+  fi
+  KEYWARD_DATABASE_URL="${DB_URL}" "${BIN}" config apply --file "${SEED_FILE}"
+fi
 
 echo "==> 2/3 Waiting for Keyward API at ${BASE_URL}/readyz..."
 if ! curl -fsS "${BASE_URL}/readyz" >/dev/null 2>&1; then
   echo "ERROR: Keyward server is not reachable at ${BASE_URL}."
-  echo "Start it in another terminal first with: make run"
+  echo "Start it first with: make run-release  (or: make docker-up)"
   exit 1
 fi
 
 auth_hdr="Authorization: Bearer ${ADMIN_KEY}"
 
-# Look up org_id and project_id for acme/core
-ORG_ID=$(curl -fsS -H "${auth_hdr}" "${BASE_URL}/api/v1/orgs" | python3 -c '
+ORGS_HTTP=$(curl -sS -o /tmp/keyward_seed_orgs.json -w "%{http_code}" -H "${auth_hdr}" "${BASE_URL}/api/v1/orgs")
+if [[ "${ORGS_HTTP}" != "200" ]]; then
+  echo "ERROR: GET ${BASE_URL}/api/v1/orgs returned HTTP ${ORGS_HTTP}."
+  if [[ "${ORGS_HTTP}" == "401" ]]; then
+    echo "Check that KEYWARD_ADMIN_API_KEY ('${ADMIN_KEY}') matches the running Keyward server."
+  fi
+  cat /tmp/keyward_seed_orgs.json || true
+  rm -f /tmp/keyward_seed_orgs.json
+  exit 1
+fi
+
+ORG_ID=$(python3 -c '
 import json, sys
-orgs = json.load(sys.stdin)
+orgs = json.load(open("/tmp/keyward_seed_orgs.json"))
 for o in orgs:
     if o["slug"] == "acme":
         print(o["id"])
         break
 ')
+rm -f /tmp/keyward_seed_orgs.json
 
 if [[ -z "${ORG_ID}" ]]; then
   echo "ERROR: Organization 'acme' not found after config apply."

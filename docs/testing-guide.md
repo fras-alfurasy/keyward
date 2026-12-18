@@ -129,12 +129,11 @@ make clean-db
 make docker-up
 ```
 
-Then seed against the Docker Compose instance (wait for `/readyz` to be healthy):
+Then seed and smoke-test in another terminal (automatically detects the running Docker container and seeds PostgreSQL):
 
 ```bash
-KEYWARD_ADMIN_API_KEY=change-me-in-production \
-KEYWARD_DATABASE_URL=postgres://keyward:keyward_dev_password@127.0.0.1:5432/keyward \
 make seed
+make smoke
 ```
 
 ### Automated Rust Test Suite
