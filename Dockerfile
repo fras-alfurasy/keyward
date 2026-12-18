@@ -21,7 +21,9 @@ COPY migrations ./migrations
 COPY ui ./ui
 
 RUN cargo build --release --no-default-features --features "${CARGO_FEATURES}" \
-    && strip target/release/keyward
+    && strip target/release/keyward \
+    && mv target/release/keyward /usr/local/bin/keyward \
+    && rm -rf target /usr/local/cargo/registry /usr/local/cargo/git
 
 # ---- Stage 2: Minimal runtime image ----
 FROM debian:bookworm-slim AS runtime
@@ -34,7 +36,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && useradd --system --uid 10001 --create-home keyward
 
 WORKDIR /app
-COPY --from=builder /usr/src/keyward/target/release/keyward /usr/local/bin/keyward
+COPY --from=builder /usr/local/bin/keyward /usr/local/bin/keyward
 
 USER keyward
 
