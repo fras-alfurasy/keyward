@@ -18,6 +18,8 @@
 
 ## Quickstart: SQLite Edge Mode (Single Binary)
 
+> Looking for a ready-to-run local workflow with demo seeders and live smoke tests? See the **[Running & Seeding Guide](docs/testing-guide.md)** (`make run-release`, `make seed`, `make smoke`).
+
 SQLite is enabled by default for instant zero-dependency local dev or edge deployments.
 
 ```bash

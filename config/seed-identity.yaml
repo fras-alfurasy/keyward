@@ -1,0 +1,52 @@
+version: 1
+organizations:
+  - slug: acme
+    name: Acme Corporation
+    projects:
+      - slug: core
+        name: Core Platform
+        roles:
+          - name: admin
+            description: Organization administrator
+          - name: developer
+            description: Application developer
+          - name: viewer
+            description: Read-only observer
+        clients:
+          - client_id: acme-web
+            name: Acme Web App (PKCE Public)
+            client_type: public
+            redirect_uris:
+              - http://127.0.0.1:8080/login
+              - http://localhost:3000/callback
+            allowed_scopes:
+              - openid
+              - profile
+              - email
+              - offline_access
+              - docs:read
+              - docs:write
+              - billing:admin
+            grant_types:
+              - authorization_code
+              - refresh_token
+
+          - client_id: acme-m2m
+            name: Acme Billing Worker (M2M)
+            client_type: confidential
+            client_secret: dev-m2m-secret
+            allowed_scopes:
+              - billing:read
+              - billing:write
+            grant_types:
+              - client_credentials
+
+          - client_id: acme-ai-agent
+            name: Acme Research Copilot (RFC 8693 Agent)
+            client_type: confidential
+            client_secret: dev-agent-secret
+            allowed_scopes:
+              - docs:read
+              - docs:write
+            grant_types:
+              - urn:ietf:params:oauth:grant-type:token-exchange
