@@ -1,14 +1,18 @@
 use axum::extract::Path;
 use axum::http::{header, HeaderValue, StatusCode};
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::response::{IntoResponse, Response};
 use rust_embed::RustEmbed;
 
 #[derive(RustEmbed)]
 #[folder = "ui/"]
 struct UiAssets;
 
-pub async fn index_redirect() -> impl IntoResponse {
-    Redirect::temporary("/login")
+pub async fn landing_page() -> Response {
+    serve_embedded_file("index.html")
+}
+
+pub async fn docs_page() -> Response {
+    serve_embedded_file("docs.html")
 }
 
 pub async fn login_page() -> Response {

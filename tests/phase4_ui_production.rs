@@ -74,14 +74,26 @@ async fn embedded_ui_assets_and_health_readiness_probes() {
         .unwrap()
         .starts_with("kw-"));
 
-    // 3. Embedded Login UI & Admin Console (zero Node.js runtime)
+    // 3. Embedded Website, Docs Portal, Login UI & Admin Console (zero Node.js runtime)
     let resp = app
         .clone()
         .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::TEMPORARY_REDIRECT);
-    assert_eq!(resp.headers().get(header::LOCATION).unwrap(), "/login");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let landing_html = body_text(resp).await;
+    assert!(landing_html.contains("vault-3d"));
+    assert!(landing_html.contains("/assets/landing.js"));
+
+    let resp = app
+        .clone()
+        .oneshot(Request::builder().uri("/docs").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let docs_html = body_text(resp).await;
+    assert!(docs_html.contains("Keyward Developer Documentation"));
+    assert!(docs_html.contains("/assets/docs.js"));
 
     let resp = app
         .clone()
@@ -110,24 +122,26 @@ async fn embedded_ui_assets_and_health_readiness_probes() {
     assert!(admin_html.contains("Keyward Admin"));
     assert!(admin_html.contains("/assets/admin.js"));
 
-    let resp = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/assets/styles.css")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    assert!(resp
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .contains("text/css"));
+    for asset in [
+        ("/assets/styles.css", "text/css"),
+        ("/assets/landing.css", "text/css"),
+        ("/assets/landing.js", "javascript"),
+        ("/assets/docs.js", "javascript"),
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(Request::builder().uri(asset.0).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert!(resp
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains(asset.1));
+    }
 
     // Missing embedded asset returns 404
     let resp = app

@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Documentation — Keyward Identity Provider</title>
+  <link rel="stylesheet" href="/assets/landing.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="nav-inner">
+      <a href="/" class="brand">
+        <span class="brand-mark">K</span>
+        <span>Keyward <span style="color:var(--muted); font-weight:500;">Docs</span></span>
+      </a>
+      <nav class="nav-links">
+        <a href="/">Overview</a>
+        <a href="/docs" class="active">Documentation</a>
+        <a href="/admin">Admin Console</a>
+        <a href="/login?org_slug=acme">Login Demo</a>
+      </nav>
+      <div class="nav-actions">
+        <a href="https://github.com/fras-alfurasy/keyward" target="_blank" rel="noreferrer" class="btn btn-ghost btn-sm">GitHub</a>
+        <a href="/login?org_slug=acme" class="btn btn-primary btn-sm">Live Demo</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="docs-shell">
+    <!-- Left Sidebar -->
+    <aside class="docs-sidebar">
+      <input id="docs-search" class="docs-search" type="search" placeholder="Filter docs... (press /)" autocomplete="off" />
+
+      <div class="docs-group-title">Getting Started</div>
+      <a class="docs-nav-link active" href="#intro">Introduction &amp; Architecture</a>
+      <a class="docs-nav-link" href="#quickstart">Quickstart &amp; Seeders</a>
+      <a class="docs-nav-link" href="#live-playground">Live API Explorer</a>
+
+      <div class="docs-group-title">OAuth 2.1 &amp; OIDC</div>
+      <a class="docs-nav-link" href="#oauth-endpoints">Protocol Endpoints</a>
+      <a class="docs-nav-link" href="#pkce-flow">Auth Code + PKCE S256</a>
+      <a class="docs-nav-link" href="#refresh-reuse">Refresh Rotation &amp; Reuse</a>
+
+      <div class="docs-group-title">Auth &amp; MFA</div>
+      <a class="docs-nav-link" href="#headless-flows">Headless Flow State Machine</a>
+      <a class="docs-nav-link" href="#passkeys-totp">WebAuthn Passkeys &amp; TOTP</a>
+
+      <div class="docs-group-title">Core Differentiators</div>
+      <a class="docs-nav-link" href="#wasm-hooks">Sandboxed Wasmtime Hooks</a>
+      <a class="docs-nav-link" href="#agent-delegation">RFC 8693 AI Agent Delegation</a>
+      <a class="docs-nav-link" href="#gitops">Declarative GitOps CLI</a>
+
+      <div class="docs-group-title">Operations</div>
+      <a class="docs-nav-link" href="#admin-audit">Admin API &amp; Audit Logs</a>
+      <a class="docs-nav-link" href="#observability">Observability, Rate Limits &amp; Config</a>
+    </aside>
+
+    <!-- Main Documentation Content -->
+    <main class="docs-content">
+      <article class="docs-article">
+
+        <!-- 1. Introduction -->
+        <section id="intro" class="docs-section">
+          <span class="eyebrow">Keyward Developer Documentation</span>
+          <h1>Build on Keyward</h1>
+          <p>
+            <strong>Keyward</strong> is a single-binary, multi-tenant Identity Provider written in Rust
+            (<code>axum</code> + <code>tokio</code> + <code>sqlx</code> + <code>wasmtime</code>). It uses a
+            standard relational schema (SQLite for edge/dev, PostgreSQL for production) for fast reads alongside
+            an append-only, database-trigger-protected <code>audit_logs</code> table.
+          </p>
+          <div class="callout emerald">
+            <strong>Security Invariants Enforced by Default:</strong> Mandatory PKCE <code>S256</code> on all
+            Authorization Code flows, Argon2id secret hashing, constant-time comparisons (<code>subtle</code>),
+            5–15 min access tokens, rotating refresh tokens with full-family reuse revocation, strict
+            <code>HttpOnly</code> / <code>SameSite=Lax</code> cookies with CSRF validation, and immutable
+            <code>audit_logs</code>.
+          </div>
+          <h3>Tenant Hierarchy</h3>
+          <p>
+            Every resource is scoped cleanly under <code>Organization &rarr; Project &rarr; Roles / OAuth Clients</code>
+            and <code>Organization &rarr; Users</code>, enabling strict B2B multi-tenant isolation in a single deployment.
+          </p>
+        </section>
+
+        <!-- 2. Quickstart & Seeders -->
+        <section id="quickstart" class="docs-section">
+          <h2>Quickstart &amp; Demo Seeders</h2>
+          <p>Start Keyward locally in seconds using either Docker Compose (PostgreSQL) or the native SQLite binary:</p>
+
+          <h3>Option A — PostgreSQL with Docker Compose (Recommended)</h3>
+          <div class="doc-code">
+            <div class="doc-code-head"><span>bash</span><button class="copy-btn">Copy</button></div>
+            <pre><code># 1. Start PostgreSQL 16 + Keyward container
+make docker-up
+
+# 2. In another terminal, seed demo org, project, roles, OAuth clients &amp; users
+make seed
+
+# 3. Run the 8-step live end-to-end smoke test
+make smoke</code></pre>
+          </div>
+
+          <h3>Option B — SQLite Edge Mode (Single Binary)</h3>
+          <div class="doc-code">
+            <div class="doc-code-head"><span>bash</span><button class="copy-btn">Copy</button></div>
+            <pre><code># Terminal 1: compile &amp; run optimized release binary
+make run-release
+
+# Terminal 2: seed &amp; verify
+make seed
+make smoke</code></pre>
+          </div>
+
+          <h3>Seeded Demo Credentials</h3>
+          <ul>
+            <li><strong>Admin Console</strong> (<code>/admin</code>): Bearer token <code>dev-admin-secret</code></li>
+            <li><strong>Login UI</strong> (<code>/login?org_slug=acme</code>): <code>alice@acme.test</code> / <code>Password123!</code> (role <code>admin</code>) or <code>bob@acme.test</code> / <code>Password123!</code> (role <code>developer</code>)</li>
+            <li><strong>Public PKCE Client:</strong> <code>acme-web</code> (no secret, mandatory PKCE <code>S256</code>)</li>
+            <li><strong>Confidential M2M Client:</strong> <code>acme-m2m</code> / <code>dev-m2m-secret</code></li>
+            <li><strong>AI Agent Delegation Client:</strong> <code>acme-ai-agent</code> / <code>dev-agent-secret</code></li>
+          </ul>
+        </section>
+
+        <!-- 3. Live API Playground -->
+        <section id="live-playground" class="docs-section">
+          <h2>Live API Explorer</h2>
+          <p>
+            Click any endpoint below to query this running Keyward server live and inspect the exact JSON response:
+          </p>
+          <div class="playground-box">
+            <div class="playground-controls">
+              <button class="btn btn-primary btn-sm" data-live-get="/readyz">GET /readyz</button>
+              <button class="btn btn-ghost btn-sm" data-live-get="/.well-known/openid-configuration">GET /.well-known/openid-configuration</button>
+              <button class="btn btn-ghost btn-sm" data-live-get="/.well-known/jwks.json">GET /.well-known/jwks.json</button>
+              <button class="btn btn-ghost btn-sm" data-live-get="/healthz">GET /healthz</button>
+            </div>
+            <pre id="playground-out" class="playground-out">Click a button above to execute a live request against this Keyward instance.</pre>
+          </div>
+        </section>
+
+        <!-- 4. OAuth 2.1 & OIDC Endpoints -->
+        <section id="oauth-endpoints" class="docs-section">
+          <h2>OAuth 2.1 &amp; OIDC Endpoints</h2>
+          <ul>
+            <li><span class="endpoint-badge ep-get">GET</span><code>/.well-known/openid-configuration</code> — OIDC Discovery metadata</li>
+            <li><span class="endpoint-badge ep-get">GET</span><code>/.well-known/jwks.json</code> — Active &amp; retired public signing keys (<code>EdDSA</code> / <code>ES256</code>)</li>
+            <li><span class="endpoint-badge ep-get">GET</span><span class="endpoint-badge ep-post">POST</span><code>/oauth2/authorize</code> — Authorization Code + mandatory PKCE <code>S256</code></li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/oauth2/token</code> — <code>authorization_code</code>, <code>client_credentials</code>, <code>refresh_token</code>, and RFC 8693 <code>token-exchange</code></li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/oauth2/revoke</code> — RFC 7009 token family revocation</li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/oauth2/introspect</code> — RFC 7662 token introspection (confidential clients)</li>
+            <li><span class="endpoint-badge ep-get">GET</span><code>/oauth2/userinfo</code> — OIDC UserInfo claims (requires <code>openid</code> scope)</li>
+          </ul>
+
+          <h3>Client Credentials (M2M)</h3>
+          <div class="doc-code">
+            <div class="doc-code-head"><span>bash</span><button class="copy-btn">Copy</button></div>
+            <pre><code>curl -sS -X POST http://localhost:8080/oauth2/token \
+  -u "acme-m2m:dev-m2m-secret" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "grant_type=client_credentials&amp;scope=billing:read"</code></pre>
+          </div>
+        </section>
+
+        <!-- 5. PKCE Flow -->
+        <section id="pkce-flow" class="docs-section">
+          <h2>Authorization Code + Mandatory PKCE (S256)</h2>
+          <p>
+            Every Authorization Code request must provide <code>code_challenge_method=S256</code> and a valid
+            43–128 character <code>code_challenge = BASE64URL(SHA256(code_verifier))</code>. Requests omitting
+            PKCE or using <code>plain</code> are rejected with RFC 6749 <code>400 invalid_request</code>.
+          </p>
+          <div class="doc-code">
+            <div class="doc-code-head"><span>http</span><button class="copy-btn">Copy</button></div>
+            <pre><code>GET /oauth2/authorize?response_type=code
+  &amp;client_id=acme-web
+  &amp;redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback
+  &amp;scope=openid%20profile%20email%20offline_access
+  &amp;state=opaque-csrf-state
+  &amp;code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
+  &amp;code_challenge_method=S256</code></pre>
+          </div>
+          <p>Exchange the single-use code with the original <code>code_verifier</code>:</p>
+          <div class="doc-code">
+            <div class="doc-code-head"><span>bash</span><button class="copy-btn">Copy</button></div>
+            <pre><code>curl -sS -X POST http://localhost:8080/oauth2/token \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  --data-urlencode "grant_type=authorization_code" \
+  --data-urlencode "client_id=acme-web" \
+  --data-urlencode "code=${AUTH_CODE}" \
+  --data-urlencode "redirect_uri=http://localhost:3000/callback" \
+  --data-urlencode "code_verifier=${CODE_VERIFIER}"</code></pre>
+          </div>
+        </section>
+
+        <!-- 6. Refresh Token Rotation -->
+        <section id="refresh-reuse" class="docs-section">
+          <h2>Refresh Token Rotation &amp; Reuse Detection</h2>
+          <p>
+            Access tokens are strictly short-lived (default 10 minutes, bounded 5–15 min). Every refresh token is
+            stored as a SHA-256 hash inside a <code>family_id</code>. Presenting a refresh token atomically rotates
+            it to a successor token. If a previously rotated or revoked refresh token is ever re-presented (e.g.,
+            stolen token replay), Keyward immediately revokes the <strong>entire token family</strong> and writes
+            an <code>oauth.refresh_token_reuse_detected</code> event to <code>audit_logs</code>.
+          </p>
+        </section>
+
+        <!-- 7. Headless Auth Flows -->
+        <section id="headless-flows" class="docs-section">
+          <h2>Headless Auth Flow State Machine</h2>
+          <p>
+            Build completely custom login, passkey, TOTP, and OAuth consent UIs in React, Vue, iOS, Android, or
+            CLI apps using Keyward's structured JSON state machine:
+          </p>
+          <ul>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/api/v1/flows/start</code> — Start a flow (standalone or bound to an OAuth PKCE request)</li>
+            <li><span class="endpoint-badge ep-get">GET</span><code>/api/v1/flows/{flow_id}</code> — Inspect current step (<code>password</code>, <code>passkey</code>, <code>totp</code>, <code>consent</code>, <code>complete</code>) and <code>available_actions</code></li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/api/v1/flows/{flow_id}/submit</code> — Submit an action to advance the state machine</li>
+          </ul>
+          <div class="doc-code">
+            <div class="doc-code-head"><span>bash</span><button class="copy-btn">Copy</button></div>
+            <pre><code># 1. Start flow
+curl -sS -X POST http://localhost:8080/api/v1/flows/start \
+  -H "Content-Type: application/json" \
+  -d '{"org_slug":"acme"}'
+
+# 2. Submit password
+curl -sS -X POST http://localhost:8080/api/v1/flows/${FLOW_ID}/submit \
+  -H "Content-Type: application/json" \
+  -d '{"action":"password","identifier":"alice@acme.test","password":"Password123!"}'
+
+# 3. If TOTP is enabled, submit 6-digit TOTP or backup code
+curl -sS -X POST http://localhost:8080/api/v1/flows/${FLOW_ID}/submit \
+  -H "Content-Type: application/json" \
+  -d '{"action":"totp","code":"123456"}'</code></pre>
+          </div>
+        </section>
+
+        <!-- 8. Passkeys & TOTP -->
+        <section id="passkeys-totp" class="docs-section">
+          <h2>WebAuthn Passkeys &amp; TOTP MFA</h2>
+          <h3>Passkeys (FIDO2 / WebAuthn)</h3>
+          <ul>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/auth/passkeys/register/start</code> &amp; <code>/register/finish</code> (session + CSRF required)</li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/auth/passkeys/login/start</code> &amp; <code>/login/finish</code> (passwordless login)</li>
+            <li><span class="endpoint-badge ep-get">GET</span><code>/auth/passkeys</code> &amp; <span class="endpoint-badge ep-del">DELETE</span><code>/auth/passkeys/{passkey_id}</code></li>
+          </ul>
+          <h3>RFC 6238 TOTP &amp; Argon2id Backup Codes</h3>
+          <ul>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/auth/mfa/totp/enroll</code> — Returns <code>otpauth://</code> URI, Base32 secret, and 8 single-use recovery codes (stored hashed with Argon2id)</li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/auth/mfa/totp/confirm</code> — Verifies initial 6-digit code and enables TOTP</li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/auth/mfa/totp/verify</code> — Verifies either a live TOTP code or a single-use backup code</li>
+            <li><span class="endpoint-badge ep-get">GET</span><code>/auth/mfa/totp/status</code> — Checks enrollment state and remaining backup codes</li>
+          </ul>
+        </section>
+
+        <!-- 9. Sandboxed Wasmtime Hooks -->
+        <section id="wasm-hooks" class="docs-section">
+          <h2>Sandboxed Wasmtime Lifecycle Hooks</h2>
+          <p>
+            Extend Keyward without restarting the server or risking in-process crashes. Uploaded <code>.wasm</code>
+            modules run inside Wasmtime with <strong>zero host imports</strong> (no filesystem, network, or WASI),
+            <strong>CPU fuel metering</strong>, <strong>4 MiB memory cap</strong>, and a <strong>50ms epoch timeout</strong>.
+          </p>
+          <h3>Build &amp; Upload the Example Claim Hook</h3>
+          <div class="doc-code">
+            <div class="doc-code-head"><span>bash</span><button class="copy-btn">Copy</button></div>
+            <pre><code>rustup target add wasm32-unknown-unknown
+cd examples/wasm-claim-hook
+cargo build --target wasm32-unknown-unknown --release
+
+WASM_B64=$(base64 -w0 target/wasm32-unknown-unknown/release/wasm_claim_hook.wasm)
+curl -sS -X POST "http://localhost:8080/api/v1/orgs/${ORG_ID}/hooks" \
+  -H "Authorization: Bearer dev-admin-secret" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"name\": \"inject-tenant-tier\",
+    \"hook_type\": \"pre_token_issue\",
+    \"wasm_base64\": \"${WASM_B64}\",
+    \"fuel_limit\": 1000000,
+    \"timeout_ms\": 50
+  }"</code></pre>
+          </div>
+          <p>
+            Reserved JWT security claims (<code>iss</code>, <code>sub</code>, <code>aud</code>, <code>exp</code>,
+            <code>iat</code>, <code>jti</code>, <code>token_use</code>, <code>org_id</code>, <code>client_id</code>,
+            <code>scope</code>, <code>act</code>) are strictly protected and cannot be modified by hooks.
+          </p>
+        </section>
+
+        <!-- 10. RFC 8693 AI Agent Delegation -->
+        <section id="agent-delegation" class="docs-section">
+          <h2>RFC 8693 AI Agent &amp; Machine Delegation</h2>
+          <p>
+            When an AI agent acts on behalf of a human user, exchange the user's access token using
+            <code>grant_type=urn:ietf:params:oauth:grant-type:token-exchange</code>. Keyward enforces that
+            delegated scopes are always a subset of <code>intersection(subject_scopes, agent_allowed_scopes)</code>,
+            preserves the human <code>sub</code>, embeds nested <code>act</code> actor chains for multi-hop
+            delegation, and audits every exchange in <code>audit_logs</code> (<code>oauth.token_exchanged</code>).
+          </p>
+          <div class="doc-code">
+            <div class="doc-code-head"><span>bash</span><button class="copy-btn">Copy</button></div>
+            <pre><code>curl -sS -X POST http://localhost:8080/oauth2/token \
+  -u "acme-ai-agent:dev-agent-secret" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" \
+  --data-urlencode "subject_token=${USER_ACCESS_TOKEN}" \
+  --data-urlencode "subject_token_type=urn:ietf:params:oauth:token-type:access_token" \
+  --data-urlencode "scope=docs:read" \
+  --data-urlencode "audience=docs-api"</code></pre>
+          </div>
+        </section>
+
+        <!-- 11. Declarative GitOps -->
+        <section id="gitops" class="docs-section">
+          <h2>Declarative GitOps CLI (Zero Drift)</h2>
+          <p>
+            Manage Organizations, Projects, Roles, and OAuth Clients as code in YAML or TOML:
+          </p>
+          <div class="doc-code">
+            <div class="doc-code-head"><span>bash</span><button class="copy-btn">Copy</button></div>
+            <pre><code># Preview planned creates/updates without mutating the DB
+keyward config diff --file config/seed-identity.yaml
+
+# Idempotently reconcile DB state &amp; record `config.applied` audit logs
+keyward config apply --file config/seed-identity.yaml
+
+# Machine-readable JSON output for CI/CD pipelines
+keyward config diff --file config/seed-identity.yaml --json</code></pre>
+          </div>
+        </section>
+
+        <!-- 12. Admin API & Audit Logs -->
+        <section id="admin-audit" class="docs-section">
+          <h2>Protected Admin API &amp; Immutable Audit Logs</h2>
+          <p>
+            All <code>/api/v1/*</code> management routes require either <code>Authorization: Bearer &lt;KEYWARD_ADMIN_API_KEY&gt;</code>
+            or a signed JWT with scope <code>keyward:admin</code>.
+          </p>
+          <ul>
+            <li><span class="endpoint-badge ep-post">POST</span><span class="endpoint-badge ep-get">GET</span><code>/api/v1/orgs</code> &amp; <code>/api/v1/orgs/{org_id}</code></li>
+            <li><span class="endpoint-badge ep-post">POST</span><span class="endpoint-badge ep-get">GET</span><code>/api/v1/orgs/{org_id}/projects</code> &amp; <code>/api/v1/projects/{project_id}</code></li>
+            <li><span class="endpoint-badge ep-post">POST</span><span class="endpoint-badge ep-get">GET</span><code>/api/v1/orgs/{org_id}/users</code> &amp; <code>/api/v1/users/{user_id}</code></li>
+            <li><span class="endpoint-badge ep-post">POST</span><span class="endpoint-badge ep-get">GET</span><code>/api/v1/projects/{project_id}/roles</code> &amp; <code>/api/v1/users/{user_id}/roles/{role_id}</code></li>
+            <li><span class="endpoint-badge ep-post">POST</span><span class="endpoint-badge ep-get">GET</span><code>/api/v1/projects/{project_id}/clients</code> &amp; <code>/api/v1/clients/{id}</code></li>
+            <li><span class="endpoint-badge ep-post">POST</span><span class="endpoint-badge ep-get">GET</span><code>/api/v1/orgs/{org_id}/hooks</code> &amp; <span class="endpoint-badge ep-del">DELETE</span><code>/api/v1/hooks/{hook_id}</code></li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/api/v1/keys/rotate</code> — Rotate active signing key while keeping retired keys in JWKS</li>
+            <li><span class="endpoint-badge ep-get">GET</span><code>/api/v1/orgs/{org_id}/audit-logs?event_type=&amp;actor_id=&amp;since=&amp;until=&amp;limit=50&amp;offset=0</code> — Strictly read-only paginated audit trail</li>
+          </ul>
+        </section>
+
+        <!-- 13. Observability & Config -->
+        <section id="observability" class="docs-section">
+          <h2>Observability, Rate Limiting &amp; Configuration</h2>
+          <p>
+            Keyward emits structured <code>tracing</code> spans and OpenTelemetry metrics
+            (<code>keyward.tokens.issued</code>, <code>keyward.auth.login_attempts</code>,
+            <code>keyward.wasm.hook_duration_ms</code>, <code>keyward.db.ping_duration_ms</code>,
+            <code>keyward.rate_limit.rejected</code>) over OTLP/HTTP when <code>KEYWARD_OTLP_ENDPOINT</code> is set.
+            Per-IP and per-account rate limiting protects <code>/auth/login</code>, <code>/oauth2/token</code>, and
+            <code>/api/v1/flows/*</code> with <code>429 Too Many Requests</code> and <code>Retry-After</code> headers.
+          </p>
+          <div class="compare-wrap" style="margin-top: 14px;">
+            <table class="compare">
+              <thead>
+                <tr><th>Environment Variable</th><th>Default</th><th>Description</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>KEYWARD_LISTEN_ADDR</code></td><td><code>127.0.0.1:8080</code></td><td>HTTP bind address</td></tr>
+                <tr><td><code>KEYWARD_DATABASE_URL</code></td><td><code>sqlite://keyward.db?mode=rwc</code></td><td>SQLite or PostgreSQL connection URL</td></tr>
+                <tr><td><code>KEYWARD_ISSUER_URL</code></td><td><code>http://127.0.0.1:8080</code></td><td>Canonical OIDC issuer (enables <code>Secure</code> cookies outside localhost HTTP)</td></tr>
+                <tr><td><code>KEYWARD_ADMIN_API_KEY</code></td><td><em>none</em></td><td>Bootstrap Bearer token for <code>/api/v1/*</code></td></tr>
+                <tr><td><code>KEYWARD_SIGNING_ALGORITHM</code></td><td><code>EdDSA</code></td><td>Auto-generated key algorithm (<code>EdDSA</code> or <code>ES256</code>)</td></tr>
+                <tr><td><code>KEYWARD_ACCESS_TOKEN_TTL_SECS</code></td><td><code>600</code></td><td>Short-lived access token TTL (enforced <code>300..=900</code>s)</td></tr>
+                <tr><td><code>KEYWARD_RATE_LIMIT_IP_PER_MINUTE</code></td><td><code>120</code></td><td>Per-IP limit on auth/token/flow endpoints</td></tr>
+                <tr><td><code>KEYWARD_RATE_LIMIT_ACCOUNT_PER_MINUTE</code></td><td><code>30</code></td><td>Per-account/client limit on auth/token/flow endpoints</td></tr>
+                <tr><td><code>KEYWARD_OTLP_ENDPOINT</code></td><td><em>disabled</em></td><td>OTLP/HTTP metrics collector URL</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+      </article>
+    </main>
+
+    <!-- Right On-This-Page TOC -->
+    <aside class="docs-toc">
+      <div class="docs-toc-title">On This Page</div>
+      <a href="#intro">Introduction</a>
+      <a href="#quickstart">Quickstart &amp; Seeders</a>
+      <a href="#live-playground">Live API Explorer</a>
+      <a href="#oauth-endpoints">OAuth 2.1 Endpoints</a>
+      <a href="#pkce-flow">PKCE S256 Flow</a>
+      <a href="#refresh-reuse">Refresh Reuse Detection</a>
+      <a href="#headless-flows">Headless Flows</a>
+      <a href="#passkeys-totp">Passkeys &amp; TOTP</a>
+      <a href="#wasm-hooks">Wasmtime Hooks</a>
+      <a href="#agent-delegation">AI Agent Delegation</a>
+      <a href="#gitops">Declarative GitOps</a>
+      <a href="#admin-audit">Admin &amp; Audit Logs</a>
+      <a href="#observability">Observability &amp; Config</a>
+    </aside>
+  </div>
+
+  <script src="/assets/docs.js" defer></script>
+</body>
+</html>

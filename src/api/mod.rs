@@ -16,8 +16,9 @@ use tower_http::trace::TraceLayer;
 
 pub fn build_router(core: CoreServices) -> Router {
     Router::new()
-        // Embedded Login UI & Admin Console (single-binary rust-embed)
-        .route("/", get(ui::index_redirect))
+        // Embedded Website, Docs Portal, Login UI & Admin Console (single-binary rust-embed)
+        .route("/", get(ui::landing_page))
+        .route("/docs", get(ui::docs_page))
         .route("/login", get(ui::login_page))
         .route("/admin", get(ui::admin_page))
         .route("/assets/{*path}", get(ui::static_asset))
