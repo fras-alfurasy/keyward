@@ -84,18 +84,11 @@ a:hover { color: #93c5fd; }
   letter-spacing: -0.02em;
 }
 
-.brand-mark {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: linear-gradient(135deg, #3b82f6, #22d3ee 55%, #10b981);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: #fff;
-  font-weight: 800;
-  font-size: 14px;
-  box-shadow: 0 0 18px rgba(59, 130, 246, 0.4);
+.brand-logo {
+  width: 30px;
+  height: 30px;
+  display: block;
+  flex-shrink: 0;
 }
 
 .nav-section-label {
@@ -104,13 +97,15 @@ a:hover { color: #93c5fd; }
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--subtle);
-  padding: 12px 10px 4px;
+  padding: 14px 10px 5px;
+  text-align: left;
 }
 
 .nav-btn {
   width: 100%;
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 10px;
   padding: 9px 11px;
   border-radius: 8px;
@@ -126,13 +121,14 @@ a:hover { color: #93c5fd; }
 }
 
 .nav-btn:hover {
-  background: rgba(148, 163, 184, 0.08);
+  background: rgba(148, 163, 184, 0.09);
   color: var(--text);
+  opacity: 1;
 }
 
 .nav-btn.active {
-  background: rgba(59, 130, 246, 0.15);
-  border-color: rgba(59, 130, 246, 0.3);
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(59, 130, 246, 0.34);
   color: #93c5fd;
   font-weight: 600;
 }
@@ -415,8 +411,9 @@ select option { background: #0f172a; color: #f1f5f9; }
 }
 .checkbox-chip input { width: auto; margin: 0; }
 
-/* Buttons */
-button, .btn {
+/* Buttons (explicitly scoped so .nav-btn and .icon-btn stay independent) */
+button:not(.nav-btn):not(.icon-btn):not(.chip-remove),
+.btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -432,27 +429,137 @@ button, .btn {
   cursor: pointer;
   transition: opacity 0.15s ease, transform 0.12s ease, background 0.15s ease;
 }
-button:hover { opacity: 0.94; }
+button:not(.nav-btn):not(.icon-btn):not(.chip-remove):hover,
+.btn:hover { opacity: 0.94; color: #fff; }
 button:disabled { opacity: 0.45; cursor: not-allowed; }
 
-button.secondary {
+button.secondary, .btn.secondary {
   background: var(--surface-2);
   border-color: var(--border-strong);
   color: var(--text);
 }
-button.secondary:hover { background: rgba(38, 52, 82, 0.85); }
+button.secondary:hover, .btn.secondary:hover { background: rgba(38, 52, 82, 0.85); color: #fff; }
 
-button.danger {
+button.danger, .btn.danger {
   background: rgba(239, 68, 68, 0.14);
   border-color: rgba(239, 68, 68, 0.4);
   color: #fca5a5;
 }
-button.danger:hover {
+button.danger:hover, .btn.danger:hover {
   background: rgba(239, 68, 68, 0.25);
   color: #fff;
 }
 
-button.sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
+button.sm, .btn.sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
+
+/* Table Icon Action Buttons */
+.icon-btn {
+  width: 31px;
+  height: 31px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+.icon-btn svg {
+  width: 15px;
+  height: 15px;
+  pointer-events: none;
+}
+.icon-btn:hover, .icon-btn:focus-visible {
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(96, 165, 250, 0.55);
+  color: #fff;
+  transform: translateY(-1px);
+  outline: none;
+}
+.icon-btn.ok:hover, .icon-btn.ok:focus-visible {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #6ee7b7;
+}
+.icon-btn.warn:hover, .icon-btn.warn:focus-visible {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fcd34d;
+}
+.icon-btn.danger {
+  border-color: rgba(239, 68, 68, 0.28);
+  color: #fca5a5;
+}
+.icon-btn.danger:hover, .icon-btn.danger:focus-visible {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(248, 113, 113, 0.65);
+  color: #fff;
+}
+
+/* Inline User Role Chips */
+.role-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.role-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-family: var(--mono);
+  font-weight: 600;
+  background: rgba(59, 130, 246, 0.14);
+  border: 1px solid rgba(59, 130, 246, 0.36);
+  color: #93c5fd;
+}
+.chip-remove {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: #93c5fd;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+}
+.chip-remove:hover {
+  background: rgba(239, 68, 68, 0.25);
+  color: #fecaca;
+}
+
+/* Floating Tooltip (never clipped by table overflow) */
+.tooltip-bubble {
+  position: fixed;
+  z-index: 300;
+  pointer-events: none;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: #0b1222;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate(-50%, -4px);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+.tooltip-bubble.visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
 
 /* Tables */
 .table-wrap {

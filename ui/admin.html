@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Admin Console — Keyward</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/logo.svg" />
   <link rel="stylesheet" href="/assets/admin.css" />
 </head>
 <body>
@@ -11,7 +12,7 @@
     <!-- Left Navigation Sidebar -->
     <aside class="sidebar">
       <a href="/" class="brand">
-        <span class="brand-mark">K</span>
+        <img src="/assets/logo.svg" alt="Keyward" class="brand-logo" />
         <span>Keyward Admin</span>
       </a>
 
@@ -232,8 +233,8 @@
             </div>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>User</th><th>Username</th><th>Status</th><th>User ID</th><th>Actions</th></tr></thead>
-                <tbody id="users-table"><tr><td colspan="5" class="empty-state">Connect and select an organization to view users.</td></tr></tbody>
+                <thead><tr><th>User</th><th>Username</th><th>Roles</th><th>Status</th><th>User ID</th><th>Actions</th></tr></thead>
+                <tbody id="users-table"><tr><td colspan="6" class="empty-state">Connect and select an organization to view users.</td></tr></tbody>
               </table>
             </div>
           </div>
@@ -435,6 +436,7 @@
   </div>
 
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+  <div id="tooltip-bubble" class="tooltip-bubble" role="tooltip"></div>
   <script src="/assets/admin.js" defer></script>
 </body>
 </html>

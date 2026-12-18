@@ -6,6 +6,57 @@
   const lockedBanner = document.getElementById("locked-banner");
   const btnDisconnect = document.getElementById("btn-disconnect");
   const toastStack = document.getElementById("toast-stack");
+  const tooltipEl = document.getElementById("tooltip-bubble");
+
+  // Crisp inline SVG icons for table actions
+  const ICONS = {
+    select: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+    copy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
+    trash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`,
+    userOff: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="18" y1="8" x2="23" y2="13"/><line x1="23" y1="8" x2="18" y2="13"/></svg>`,
+    userCheck: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/></svg>`,
+  };
+
+  // Floating tooltip controller (never clipped by scrollable tables)
+  function showTooltip(target) {
+    const text = target.getAttribute("data-tooltip");
+    if (!text) return;
+    tooltipEl.textContent = text;
+    tooltipEl.classList.add("visible");
+    const rect = target.getBoundingClientRect();
+    const tipRect = tooltipEl.getBoundingClientRect();
+    let left = rect.left + rect.width / 2;
+    const minLeft = tipRect.width / 2 + 10;
+    const maxLeft = window.innerWidth - tipRect.width / 2 - 10;
+    left = Math.max(minLeft, Math.min(maxLeft, left));
+    let top = rect.top - tipRect.height - 8;
+    if (top < 8) top = rect.bottom + 8;
+    tooltipEl.style.left = `${left}px`;
+    tooltipEl.style.top = `${top}px`;
+  }
+
+  function hideTooltip() {
+    tooltipEl.classList.remove("visible");
+  }
+
+  document.addEventListener("pointerover", (e) => {
+    const el = e.target.closest("[data-tooltip]");
+    if (el) showTooltip(el);
+  });
+  document.addEventListener("pointerout", (e) => {
+    const el = e.target.closest("[data-tooltip]");
+    if (el) hideTooltip();
+  });
+  document.addEventListener("focusin", (e) => {
+    const el = e.target.closest("[data-tooltip]");
+    if (el) showTooltip(el);
+  });
+  document.addEventListener("focusout", (e) => {
+    const el = e.target.closest("[data-tooltip]");
+    if (el) hideTooltip();
+  });
+  document.addEventListener("click", hideTooltip);
+  window.addEventListener("scroll", hideTooltip, true);
 
   const state = {
     connected: false,
@@ -14,6 +65,7 @@
     activeOrgId: "",
     projects: [],
     users: [],
+    userRoles: {},
     roles: [],
     clients: [],
     hooks: [],
@@ -335,8 +387,9 @@
           <td class="mono">${escapeHtml(o.slug)}</td>
           <td class="mono">${escapeHtml(o.id)}</td>
           <td class="actions-cell">
-            <button type="button" class="secondary sm" data-select-org="${escapeHtml(o.id)}">Select</button>
-            <button type="button" class="danger sm" data-delete-org="${escapeHtml(o.id)}" data-org-name="${escapeHtml(o.name)}">Delete</button>
+            <button type="button" class="icon-btn ok" data-select-org="${escapeHtml(o.id)}" data-tooltip="Switch active tenant to this organization" aria-label="Select organization">${ICONS.select}</button>
+            <button type="button" class="icon-btn" data-copy-org="${escapeHtml(o.id)}" data-tooltip="Copy organization UUID" aria-label="Copy organization UUID">${ICONS.copy}</button>
+            <button type="button" class="icon-btn danger" data-delete-org="${escapeHtml(o.id)}" data-org-name="${escapeHtml(o.name)}" data-tooltip="Delete organization and all nested resources" aria-label="Delete organization">${ICONS.trash}</button>
           </td>
         </tr>`
       )
@@ -347,8 +400,14 @@
         state.activeOrgId = btn.getAttribute("data-select-org");
         globalOrgSelect.value = state.activeOrgId;
         loadProjects();
+        loadOverviewAdminKpis();
         toast("Switched active tenant.", "info");
       });
+    });
+    tbody.querySelectorAll("[data-copy-org]").forEach((btn) => {
+      btn.addEventListener("click", () =>
+        copyText(btn.getAttribute("data-copy-org"), "Copied organization ID.")
+      );
     });
     tbody.querySelectorAll("[data-delete-org]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -360,6 +419,7 @@
           toast(`Deleted organization "${name}".`, "success");
           await loadOrgs();
           await loadProjects();
+          await loadOverviewAdminKpis();
         } catch (err) {
           toast(err.message, "error");
         }
@@ -406,12 +466,18 @@
               <td class="mono">${escapeHtml(p.slug)}</td>
               <td class="mono">${escapeHtml(p.id)}</td>
               <td class="actions-cell">
-                <button type="button" class="danger sm" data-delete-proj="${escapeHtml(p.id)}" data-proj-name="${escapeHtml(p.name)}">Delete</button>
+                <button type="button" class="icon-btn" data-copy-proj="${escapeHtml(p.id)}" data-tooltip="Copy project UUID" aria-label="Copy project UUID">${ICONS.copy}</button>
+                <button type="button" class="icon-btn danger" data-delete-proj="${escapeHtml(p.id)}" data-proj-name="${escapeHtml(p.name)}" data-tooltip="Delete project, roles, and OAuth clients" aria-label="Delete project">${ICONS.trash}</button>
               </td>
             </tr>`
           )
           .join("");
 
+        tbody.querySelectorAll("[data-copy-proj]").forEach((btn) => {
+          btn.addEventListener("click", () =>
+            copyText(btn.getAttribute("data-copy-proj"), "Copied project ID.")
+          );
+        });
         tbody.querySelectorAll("[data-delete-proj]").forEach((btn) => {
           btn.addEventListener("click", async () => {
             const id = btn.getAttribute("data-delete-proj");
@@ -504,29 +570,59 @@
     );
 
     if (filtered.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="5" class="empty-state">No users found.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" class="empty-state">No users found.</td></tr>`;
       return;
     }
 
     tbody.innerHTML = filtered
-      .map(
-        (u) => `<tr>
+      .map((u) => {
+        const assigned = state.userRoles[u.id] || [];
+        const rolesHtml = assigned.length
+          ? `<div class="role-list">${assigned
+              .map(
+                (r) => `<span class="role-chip">${escapeHtml(r.name)}<button type="button" class="chip-remove" data-revoke-user="${escapeHtml(u.id)}" data-revoke-role="${escapeHtml(r.id)}" data-tooltip="Revoke role '${escapeHtml(r.name)}' from user" aria-label="Revoke role">&times;</button></span>`
+              )
+              .join("")}</div>`
+          : `<span class="muted">—</span>`;
+        return `<tr>
           <td>
             <div><strong>${escapeHtml(u.email)}</strong></div>
             ${u.display_name ? `<div class="muted" style="font-size:12px;">${escapeHtml(u.display_name)}</div>` : ""}
           </td>
           <td class="mono">${escapeHtml(u.username)}</td>
+          <td>${rolesHtml}</td>
           <td><span class="badge ${u.active ? "ok" : "warn"}">${u.active ? "active" : "disabled"}</span></td>
           <td class="mono">${escapeHtml(u.id)}</td>
           <td class="actions-cell">
-            <button type="button" class="secondary sm" data-toggle-user="${escapeHtml(u.id)}" data-active="${u.active ? "1" : "0"}">
-              ${u.active ? "Disable" : "Enable"}
+            <button type="button" class="icon-btn ${u.active ? "warn" : "ok"}" data-toggle-user="${escapeHtml(u.id)}" data-active="${u.active ? "1" : "0"}" data-tooltip="${u.active ? "Disable user account" : "Enable user account"}" aria-label="${u.active ? "Disable user" : "Enable user"}">
+              ${u.active ? ICONS.userOff : ICONS.userCheck}
             </button>
-            <button type="button" class="danger sm" data-delete-user="${escapeHtml(u.id)}" data-user-email="${escapeHtml(u.email)}">Delete</button>
+            <button type="button" class="icon-btn" data-copy-user="${escapeHtml(u.id)}" data-tooltip="Copy user UUID" aria-label="Copy user UUID">${ICONS.copy}</button>
+            <button type="button" class="icon-btn danger" data-delete-user="${escapeHtml(u.id)}" data-user-email="${escapeHtml(u.email)}" data-tooltip="Permanently delete user" aria-label="Delete user">${ICONS.trash}</button>
           </td>
-        </tr>`
-      )
+        </tr>`;
+      })
       .join("");
+
+    tbody.querySelectorAll("[data-revoke-role]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const uid = btn.getAttribute("data-revoke-user");
+        const rid = btn.getAttribute("data-revoke-role");
+        try {
+          await api(`/api/v1/users/${uid}/roles/${rid}`, { method: "DELETE" });
+          toast("Role revoked from user.", "success");
+          await loadUsers();
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      });
+    });
+
+    tbody.querySelectorAll("[data-copy-user]").forEach((btn) => {
+      btn.addEventListener("click", () =>
+        copyText(btn.getAttribute("data-copy-user"), "Copied user ID.")
+      );
+    });
 
     tbody.querySelectorAll("[data-toggle-user]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -565,12 +661,24 @@
     const assignUserSel = document.getElementById("assign-user-select");
     if (!state.activeOrgId) {
       state.users = [];
+      state.userRoles = {};
       assignUserSel.innerHTML = `<option value="">No users</option>`;
       renderUsersTable();
       return;
     }
     try {
       state.users = await api(`/api/v1/orgs/${state.activeOrgId}/users`);
+      const roleEntries = await Promise.all(
+        state.users.map(async (u) => {
+          try {
+            const roles = await api(`/api/v1/users/${u.id}/roles`);
+            return [u.id, roles];
+          } catch {
+            return [u.id, []];
+          }
+        })
+      );
+      state.userRoles = Object.fromEntries(roleEntries);
       assignUserSel.innerHTML = state.users.length
         ? state.users
             .map((u) => `<option value="${escapeHtml(u.id)}">${escapeHtml(u.email)} (${escapeHtml(u.username)})</option>`)
@@ -638,11 +746,19 @@
             <td><span class="badge blue">${escapeHtml(r.name)}</span></td>
             <td class="muted">${escapeHtml(r.description || "—")}</td>
             <td class="mono">${escapeHtml(r.id)}</td>
-            <td><button type="button" class="danger sm" data-delete-role="${escapeHtml(r.id)}" data-role-name="${escapeHtml(r.name)}">Delete</button></td>
+            <td class="actions-cell">
+              <button type="button" class="icon-btn" data-copy-role="${escapeHtml(r.id)}" data-tooltip="Copy role UUID" aria-label="Copy role UUID">${ICONS.copy}</button>
+              <button type="button" class="icon-btn danger" data-delete-role="${escapeHtml(r.id)}" data-role-name="${escapeHtml(r.name)}" data-tooltip="Delete role from project" aria-label="Delete role">${ICONS.trash}</button>
+            </td>
           </tr>`
         )
         .join("");
 
+      tbody.querySelectorAll("[data-copy-role]").forEach((btn) => {
+        btn.addEventListener("click", () =>
+          copyText(btn.getAttribute("data-copy-role"), "Copied role ID.")
+        );
+      });
       tbody.querySelectorAll("[data-delete-role]").forEach((btn) => {
         btn.addEventListener("click", async () => {
           const id = btn.getAttribute("data-delete-role");
@@ -693,6 +809,7 @@
     try {
       await api(`/api/v1/users/${userId}/roles/${roleId}`, { method: "POST", body: "{}" });
       toast("Role assigned to user.", "success");
+      await loadUsers();
     } catch (err) {
       toast(err.message, "error");
     }
@@ -723,8 +840,8 @@
             <td class="mono">${escapeHtml((c.allowed_scopes || []).join(" "))}</td>
             <td class="mono">${escapeHtml((c.grant_types || []).join(", "))}</td>
             <td class="actions-cell">
-              <button type="button" class="secondary sm" data-copy-cid="${escapeHtml(c.client_id)}">Copy ID</button>
-              <button type="button" class="danger sm" data-delete-client="${escapeHtml(c.id)}" data-client-name="${escapeHtml(c.name)}">Delete</button>
+              <button type="button" class="icon-btn" data-copy-cid="${escapeHtml(c.client_id)}" data-tooltip="Copy OAuth client_id" aria-label="Copy client ID">${ICONS.copy}</button>
+              <button type="button" class="icon-btn danger" data-delete-client="${escapeHtml(c.id)}" data-client-name="${escapeHtml(c.name)}" data-tooltip="Delete OAuth 2.1 client" aria-label="Delete OAuth client">${ICONS.trash}</button>
             </td>
           </tr>`
         )
@@ -918,7 +1035,9 @@
             <td><span class="badge purple">${escapeHtml(h.hook_type)}</span></td>
             <td class="mono">${Number(h.fuel_limit).toLocaleString()} fuel &bull; ${h.timeout_ms}ms</td>
             <td class="mono">${escapeHtml(formatTime(h.created_at))}</td>
-            <td><button type="button" class="danger sm" data-delete-hook="${escapeHtml(h.id)}" data-hook-name="${escapeHtml(h.name)}">Delete</button></td>
+            <td class="actions-cell">
+              <button type="button" class="icon-btn danger" data-delete-hook="${escapeHtml(h.id)}" data-hook-name="${escapeHtml(h.name)}" data-tooltip="Remove sandboxed Wasm hook" aria-label="Delete Wasm hook">${ICONS.trash}</button>
+            </td>
           </tr>`
         )
         .join("");

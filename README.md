@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="ui/logo.svg" alt="Keyward Logo" width="84" height="84" />
+</p>
+
 # Keyward
 
 **Keyward** (`keyward`) is a high-performance, single-binary, multi-tenant Identity Provider (IdP) written in Rust. It combines OAuth 2.1 / OIDC enterprise rigor, hierarchical B2B multi-tenancy (`Organization -> Project -> Users / Roles / Clients`), immutable append-only audit trails, WebAuthn Passkeys, TOTP MFA, declarative GitOps, sandboxed WebAssembly lifecycle hooks, headless login flows, and RFC 8693 AI Agent Delegation — with zero JVM overhead and no Node.js runtime in production.

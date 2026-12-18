@@ -123,6 +123,7 @@ async fn embedded_ui_assets_and_health_readiness_probes() {
     assert!(admin_html.contains("/assets/admin.js"));
 
     for asset in [
+        ("/assets/logo.svg", "image/svg+xml"),
         ("/assets/styles.css", "text/css"),
         ("/assets/landing.css", "text/css"),
         ("/assets/admin.css", "text/css"),
