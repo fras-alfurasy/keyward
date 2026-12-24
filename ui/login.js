@@ -208,16 +208,27 @@
     const box = document.getElementById("sso-providers-box");
     if (!box) return;
     try {
-      const providers = await apiJson(`/auth/sso/providers?org_slug=${encodeURIComponent(orgSlug)}`, {
-        method: "GET",
-      });
-      if (Array.isArray(providers) && providers.length) {
-        box.innerHTML = providers
-          .map(
-            (p) =>
-              `<a class="secondary full" style="display:block;text-align:center;text-decoration:none;padding:10px;border-radius:8px;border:1px solid var(--border);color:inherit;font-size:13.5px;font-weight:600;" href="/auth/sso/${encodeURIComponent(p.slug)}/start?org_slug=${encodeURIComponent(orgSlug)}">Continue with ${p.name.replace(/</g, "&lt;")}</a>`
-          )
-          .join("");
+      const [oidcProviders, samlProviders] = await Promise.all([
+        apiJson(`/auth/sso/providers?org_slug=${encodeURIComponent(orgSlug)}`, { method: "GET" }).catch(() => []),
+        apiJson(`/auth/saml/providers?org_slug=${encodeURIComponent(orgSlug)}`, { method: "GET" }).catch(() => []),
+      ]);
+      const links = [];
+      if (Array.isArray(oidcProviders)) {
+        oidcProviders.forEach((p) => {
+          links.push(
+            `<a class="secondary full" style="display:block;text-align:center;text-decoration:none;padding:10px;border-radius:8px;border:1px solid var(--border);color:inherit;font-size:13.5px;font-weight:600;" href="/auth/sso/${encodeURIComponent(p.slug)}/start?org_slug=${encodeURIComponent(orgSlug)}">Continue with ${p.name.replace(/</g, "&lt;")}</a>`
+          );
+        });
+      }
+      if (Array.isArray(samlProviders)) {
+        samlProviders.forEach((p) => {
+          links.push(
+            `<a class="secondary full" style="display:block;text-align:center;text-decoration:none;padding:10px;border-radius:8px;border:1px solid var(--border);color:inherit;font-size:13.5px;font-weight:600;" href="/saml/sp/${encodeURIComponent(orgSlug)}/${encodeURIComponent(p.slug)}/login">Continue with ${p.name.replace(/</g, "&lt;")} (SAML 2.0)</a>`
+          );
+        });
+      }
+      if (links.length) {
+        box.innerHTML = links.join("");
         box.classList.remove("hidden");
       } else {
         box.innerHTML = "";

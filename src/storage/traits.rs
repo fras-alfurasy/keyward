@@ -1,14 +1,17 @@
 use crate::domain::audit::{AuditLogEntry, AuditLogFilter, AuditLogPage};
+use crate::domain::enterprise_protocols::{
+    LdapDirectory, SamlIdentityProvider, SamlServiceProvider, SamlSigningKey,
+};
 use crate::domain::error::DomainError;
 use crate::domain::federation::{
     DeviceCodeRecord, DeviceCodeStatus, ExternalIdentity, IdentityProvider, ScimToken, SsoAuthState,
 };
 use crate::domain::hook::{HookType, WasmHook};
 use crate::domain::ids::{
-    BackupCodeId, DeviceCodeId, FlowId, GroupId, IdpId, OAuthClientRecordId, OrgDomainId, OrgId,
-    PasskeyRecordId, PatId, PermissionId, ProjectId, RefreshTokenId, RoleId, ScimTokenId,
-    SessionId, TokenFamilyId, UserId, VerificationTokenId, WasmHookId, WebAuthnChallengeId,
-    WebhookId,
+    BackupCodeId, DeviceCodeId, FlowId, GroupId, IdpId, LdapDirectoryId, OAuthClientRecordId,
+    OrgDomainId, OrgId, PasskeyRecordId, PatId, PermissionId, ProjectId, RefreshTokenId, RoleId,
+    SamlIdpId, SamlSpId, ScimTokenId, SessionId, TokenFamilyId, UserId, VerificationTokenId,
+    WasmHookId, WebAuthnChallengeId, WebhookId,
 };
 use crate::domain::lifecycle::{
     OutboxMessage, TokenPurpose, VerificationToken, WebhookDelivery, WebhookEndpoint,
@@ -447,4 +450,53 @@ pub trait ScimTokenRepository: Send + Sync {
         used_at: DateTime<Utc>,
     ) -> Result<(), DomainError>;
     async fn revoke(&self, id: ScimTokenId, revoked_at: DateTime<Utc>) -> Result<bool, DomainError>;
+}
+
+#[async_trait]
+pub trait LdapDirectoryRepository: Send + Sync {
+    async fn create(&self, dir: &LdapDirectory) -> Result<(), DomainError>;
+    async fn get_by_id(&self, id: LdapDirectoryId) -> Result<Option<LdapDirectory>, DomainError>;
+    async fn list_by_org(&self, org_id: OrgId) -> Result<Vec<LdapDirectory>, DomainError>;
+    async fn list_enabled_by_org(&self, org_id: OrgId) -> Result<Vec<LdapDirectory>, DomainError>;
+    async fn list_all_periodic(&self) -> Result<Vec<LdapDirectory>, DomainError>;
+    async fn mark_synced(
+        &self,
+        id: LdapDirectoryId,
+        synced_at: DateTime<Utc>,
+    ) -> Result<(), DomainError>;
+    async fn delete(&self, id: LdapDirectoryId) -> Result<bool, DomainError>;
+}
+
+#[async_trait]
+pub trait SamlRepository: Send + Sync {
+    async fn create_key(&self, key: &SamlSigningKey) -> Result<(), DomainError>;
+    async fn get_active_key(&self) -> Result<Option<SamlSigningKey>, DomainError>;
+    async fn list_keys(&self) -> Result<Vec<SamlSigningKey>, DomainError>;
+    async fn retire_all_active_keys(&self, retired_at: DateTime<Utc>) -> Result<u64, DomainError>;
+
+    async fn create_sp(&self, sp: &SamlServiceProvider) -> Result<(), DomainError>;
+    async fn get_sp_by_id(&self, id: SamlSpId) -> Result<Option<SamlServiceProvider>, DomainError>;
+    async fn get_sp_by_entity_id(
+        &self,
+        org_id: OrgId,
+        entity_id: &str,
+    ) -> Result<Option<SamlServiceProvider>, DomainError>;
+    async fn list_sps_by_org(&self, org_id: OrgId) -> Result<Vec<SamlServiceProvider>, DomainError>;
+    async fn delete_sp(&self, id: SamlSpId) -> Result<bool, DomainError>;
+
+    async fn create_idp(&self, idp: &SamlIdentityProvider) -> Result<(), DomainError>;
+    async fn get_idp_by_id(
+        &self,
+        id: SamlIdpId,
+    ) -> Result<Option<SamlIdentityProvider>, DomainError>;
+    async fn get_idp_by_org_and_slug(
+        &self,
+        org_id: OrgId,
+        slug: &str,
+    ) -> Result<Option<SamlIdentityProvider>, DomainError>;
+    async fn list_idps_by_org(
+        &self,
+        org_id: OrgId,
+    ) -> Result<Vec<SamlIdentityProvider>, DomainError>;
+    async fn delete_idp(&self, id: SamlIdpId) -> Result<bool, DomainError>;
 }

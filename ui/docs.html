@@ -72,6 +72,7 @@
       <a class="docs-nav-link" href="/docs/pkce-flow" data-page="pkce-flow" data-group="OAuth 2.1 & OIDC">Auth Code + PKCE S256</a>
       <a class="docs-nav-link" href="/docs/refresh-reuse" data-page="refresh-reuse" data-group="OAuth 2.1 & OIDC">Refresh Rotation &amp; Reuse</a>
       <a class="docs-nav-link" href="/docs/sso-scim-device" data-page="sso-scim-device" data-group="OAuth 2.1 & OIDC">SSO, Device Flow, SCIM &amp; Logout</a>
+      <a class="docs-nav-link" href="/docs/ldap-saml" data-page="ldap-saml" data-group="OAuth 2.1 & OIDC">LDAP / AD &amp; SAML 2.0</a>
 
       <div class="docs-group-title">Auth &amp; MFA</div>
       <a class="docs-nav-link" href="/docs/headless-flows" data-page="headless-flows" data-group="Auth & MFA">Headless Flow State Machine</a>
@@ -989,6 +990,63 @@ keyward config diff --file config/seed-identity.yaml --json</pre>
             and fans out signed RFC 8417 <code>logout_token</code> JWTs to every organization client with a
             <code>backchannel_logout_uri</code>.
           </p>
+        </section>
+
+        <!-- ==================== PAGE: LDAP / AD & SAML 2.0 ==================== -->
+        <section id="ldap-saml" class="docs-section" data-title="LDAP / AD & SAML 2.0" data-group="OAuth 2.1 & OIDC">
+          <h1>Pure-Rust LDAP / Active Directory &amp; SAML 2.0</h1>
+          <p class="docs-lead">
+            Zero-C-dependency LDAP / Active Directory federation (<code>ldap3</code> with Rustls TLS) and full SAML 2.0
+            Identity Provider (IdP) &amp; Service Provider (SP) with RSA-SHA256 XML-DSig signed assertions and X.509 certificate rotation.
+          </p>
+
+          <h2>1. Pure-Rust LDAP / Active Directory Federation</h2>
+          <p>
+            Configure one or more LDAP or Active Directory servers per organization in
+            <strong>Admin Console &rarr; LDAP &amp; SAML 2.0</strong> or via <code>POST /api/v1/orgs/{org_id}/ldap-directories</code>.
+            All search filters are escaped per RFC 4515 before querying.
+          </p>
+          <ul class="endpoint-list">
+            <li><span class="endpoint-badge ep-post">POST</span><code>/auth/login</code> — Automatically falls back to live LDAP bind-auth pass-through and JIT-provisions the user on success</li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/api/v1/ldap-directories/{id}/test</code> — Verify TCP/StartTLS/LDAPS connectivity and service bind credentials</li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/api/v1/ldap-directories/{id}/sync</code> — On-demand user &amp; group synchronization (or set <code>sync_interval_secs &gt; 0</code> for automatic background periodic sync)</li>
+          </ul>
+
+          <h2>2. SAML 2.0 Identity Provider (Keyward as IdP)</h2>
+          <p>
+            Register enterprise SaaS apps (AWS IAM Identity Center, Salesforce, Datadog, Grafana) as SAML Service Providers.
+            Keyward auto-generates an RSA-2048 X.509 signing certificate at startup and signs assertions with
+            <code>http://www.w3.org/2001/04/xmldsig-more#rsa-sha256</code>.
+          </p>
+          <ul class="endpoint-list">
+            <li><span class="endpoint-badge ep-get">GET</span><code>/saml/idp/{org_slug}/metadata</code> — Download standard SAML 2.0 IdP Metadata XML (includes active + retired certs for rollover)</li>
+            <li><span class="endpoint-badge ep-get">GET</span><span class="endpoint-badge ep-post">POST</span><code>/saml/idp/{org_slug}/sso</code> — HTTP-Redirect (DEFLATE) and HTTP-POST Single Sign-On endpoint</li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/api/v1/saml/keys/rotate</code> — Rotate the active X.509 RSA-2048 SAML signing certificate with zero downtime</li>
+          </ul>
+
+          <h2>3. SAML 2.0 Service Provider (Keyward as SP)</h2>
+          <p>
+            Connect corporate SAML IdPs (Okta, Microsoft ADFS, Shibboleth) so users can sign into Keyward via SAML 2.0.
+            Keyward cryptographically verifies every incoming assertion's <code>&lt;ds:Signature&gt;</code> against the
+            IdP's X.509 certificate, validates <code>NotOnOrAfter</code> and <code>AudienceRestriction</code>, and enforces
+            <code>auto_create_user</code> / <code>auto_link_verified_email</code>.
+          </p>
+          <ul class="endpoint-list">
+            <li><span class="endpoint-badge ep-get">GET</span><code>/saml/sp/{org_slug}/{idp_slug}/metadata</code> — Download Keyward SP Metadata XML</li>
+            <li><span class="endpoint-badge ep-get">GET</span><code>/saml/sp/{org_slug}/{idp_slug}/login</code> — Initiate SP-initiated HTTP-Redirect <code>AuthnRequest</code></li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/saml/sp/{org_slug}/{idp_slug}/acs</code> — Assertion Consumer Service (verifies XML-DSig &amp; issues Keyward session cookie)</li>
+          </ul>
+
+          <h2>4. Optional Cargo Feature Flags</h2>
+          <p>
+            Both <code>ldap</code> and <code>saml</code> are enabled by default in <code>Cargo.toml</code>.
+            For ultra-minimal edge binaries, disable them at compile time:
+          </p>
+<pre><code># Full enterprise binary (default: sqlite + ldap + saml)
+cargo build --release
+
+# Ultra-minimal edge binary (OIDC + Passkeys + Wasm only)
+cargo build --release --no-default-features --features sqlite</code></pre>
         </section>
 
         <!-- ==================== PAGE: SELF-SERVICE, OUTBOX & WEBHOOKS ==================== -->

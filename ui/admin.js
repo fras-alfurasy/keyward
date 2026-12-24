@@ -25,6 +25,9 @@
     outbox: [],
     idps: [],
     scimTokens: [],
+    ldapDirs: [],
+    samlSps: [],
+    samlIdps: [],
     clients: [],
     hooks: [],
     auditItems: [],
@@ -57,6 +60,7 @@
     policies: "Policies & Domains",
     webhooks: "Webhooks & Outbox",
     federation: "SSO & SCIM 2.0",
+    enterprise: "LDAP & SAML 2.0",
   };
 
   // =========================================================================
@@ -78,6 +82,7 @@
     terminal: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>`,
     send: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>`,
     extLink: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
+    refresh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`,
   };
 
   // =========================================================================
@@ -598,6 +603,9 @@
       state.outbox = [];
       state.idps = [];
       state.scimTokens = [];
+      state.ldapDirs = [];
+      state.samlSps = [];
+      state.samlIdps = [];
       state.auditItems = [];
       state.auditTotal = 0;
       state.activeProjectId = "";
@@ -609,7 +617,7 @@
     }
 
     try {
-      const [projects, users, hooks, auditPage, groups, orgPolicy, domains, webhooks, outbox, idps, scimTokens] = await Promise.all([
+      const [projects, users, hooks, auditPage, groups, orgPolicy, domains, webhooks, outbox, idps, scimTokens, ldapDirs, samlSps, samlIdps] = await Promise.all([
         api(`/api/v1/orgs/${state.activeOrgId}/projects`),
         api(`/api/v1/orgs/${state.activeOrgId}/users`),
         api(`/api/v1/orgs/${state.activeOrgId}/hooks`),
@@ -621,6 +629,9 @@
         api(`/api/v1/orgs/${state.activeOrgId}/outbox?limit=50`),
         api(`/api/v1/orgs/${state.activeOrgId}/identity-providers`),
         api(`/api/v1/orgs/${state.activeOrgId}/scim-tokens`),
+        api(`/api/v1/orgs/${state.activeOrgId}/ldap-directories`),
+        api(`/api/v1/orgs/${state.activeOrgId}/saml/sps`),
+        api(`/api/v1/orgs/${state.activeOrgId}/saml/idps`),
       ]);
 
       state.projects = Array.isArray(projects) ? projects : [];
@@ -633,6 +644,9 @@
       state.outbox = Array.isArray(outbox) ? outbox : [];
       state.idps = Array.isArray(idps) ? idps : [];
       state.scimTokens = Array.isArray(scimTokens) ? scimTokens : [];
+      state.ldapDirs = Array.isArray(ldapDirs) ? ldapDirs : [];
+      state.samlSps = Array.isArray(samlSps) ? samlSps : [];
+      state.samlIdps = Array.isArray(samlIdps) ? samlIdps : [];
       state.auditItems = Array.isArray(auditPage?.items) ? auditPage.items : [];
       state.auditTotal = Number(auditPage?.total ?? state.auditItems.length);
 
@@ -793,6 +807,7 @@
     $("count-domains").textContent = state.connected ? String(state.domains.length) : dash;
     $("count-webhooks").textContent = state.connected ? String(state.webhooks.length + state.outbox.length) : dash;
     $("count-federation").textContent = state.connected ? String(state.idps.length + state.scimTokens.length) : dash;
+    $("count-enterprise").textContent = state.connected ? String(state.ldapDirs.length + state.samlSps.length + state.samlIdps.length) : dash;
   }
 
   // =========================================================================
@@ -952,6 +967,9 @@
         break;
       case "federation":
         renderFederationTab();
+        break;
+      case "enterprise":
+        renderEnterpriseTab();
         break;
     }
   }
@@ -3054,6 +3072,278 @@
   $("btn-new-scim-token").addEventListener("click", openCreateScimTokenDrawer);
 
   // =========================================================================
+  // TAB: LDAP / Active Directory & SAML 2.0 (Phase 8)
+  // =========================================================================
+  function renderEnterpriseTab() {
+    const activeOrg = state.orgs.find((o) => o.id === state.activeOrgId);
+    const orgSlug = activeOrg?.slug || "acme";
+
+    const ldapBody = $("ldap-tbody");
+    $("ldap-total-badge").textContent = `${state.ldapDirs.length} director${state.ldapDirs.length === 1 ? "y" : "ies"}`;
+    if (!state.connected || !state.activeOrgId) {
+      ldapBody.innerHTML = `<tr><td colspan="5" class="empty-state">Select an organization to manage LDAP / Active Directory directories.</td></tr>`;
+    } else if (!state.ldapDirs.length) {
+      ldapBody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>No LDAP directories configured</strong>Click "+ Add LDAP / AD" for pure-Rust bind-auth pass-through and user/group sync.</td></tr>`;
+    } else {
+      ldapBody.innerHTML = state.ldapDirs
+        .map(
+          (d) => `
+            <tr>
+              <td>
+                <strong>${esc(d.name)}</strong>
+                <div class="muted mono" style="font-size:11.5px;">slug: ${esc(d.slug)}</div>
+              </td>
+              <td>
+                <div class="mono" style="font-size:12px;">${esc(d.server_url)} ${d.start_tls ? `<span class="badge ok">StartTLS</span>` : ""}</div>
+                <div class="muted mono" style="font-size:11px;">${esc(d.base_dn)}</div>
+              </td>
+              <td>${d.sync_interval_secs > 0 ? `<span class="badge purple">Every ${d.sync_interval_secs}s</span>` : `<span class="badge">On-demand</span>`}</td>
+              <td class="muted">${d.last_synced_at ? esc(fmtDate(d.last_synced_at)) : "Never"}</td>
+              <td>
+                <div class="actions-cell">
+                  <button class="icon-btn ok" type="button" data-action="test-ldap" data-id="${esc(d.id)}" data-tooltip="Test LDAP bind connection">${ICON.check}</button>
+                  <button class="icon-btn" type="button" data-action="sync-ldap" data-id="${esc(d.id)}" data-tooltip="Sync users & groups now">${ICON.refresh}</button>
+                  <button class="icon-btn danger" type="button" data-action="delete-ldap" data-id="${esc(d.id)}" data-tooltip="Delete LDAP directory">${ICON.trash}</button>
+                </div>
+              </td>
+            </tr>
+          `
+        )
+        .join("");
+    }
+
+    const spBody = $("saml-sps-tbody");
+    $("saml-sps-badge").textContent = `${state.samlSps.length} SP${state.samlSps.length === 1 ? "" : "s"}`;
+    if (!state.connected || !state.activeOrgId) {
+      spBody.innerHTML = `<tr><td colspan="3" class="empty-state">Select an organization to manage SAML Service Providers.</td></tr>`;
+    } else if (!state.samlSps.length) {
+      spBody.innerHTML = `<tr><td colspan="3" class="empty-state"><strong>No SAML SPs</strong>Add AWS, Salesforce, or Datadog to trust Keyward as a SAML 2.0 IdP.</td></tr>`;
+    } else {
+      spBody.innerHTML = state.samlSps
+        .map(
+          (sp) => `
+            <tr>
+              <td>
+                <strong>${esc(sp.name)}</strong>
+                <div class="muted mono" style="font-size:11px;">${esc(sp.entity_id)}</div>
+              </td>
+              <td class="mono muted" style="font-size:11.5px;">${esc(sp.acs_url)}</td>
+              <td>
+                <div class="actions-cell">
+                  <button class="icon-btn" type="button" data-action="copy-text" data-val="${esc(`${window.location.origin}/saml/idp/${orgSlug}/sso?sp_entity_id=${encodeURIComponent(sp.entity_id)}`)}" data-tooltip="Copy IdP-initiated SSO URL">${ICON.copy}</button>
+                  <button class="icon-btn danger" type="button" data-action="delete-saml-sp" data-id="${esc(sp.id)}" data-tooltip="Delete SAML SP">${ICON.trash}</button>
+                </div>
+              </td>
+            </tr>
+          `
+        )
+        .join("");
+    }
+
+    const idpBody = $("saml-idps-tbody");
+    $("saml-idps-badge").textContent = `${state.samlIdps.length} IdP${state.samlIdps.length === 1 ? "" : "s"}`;
+    if (!state.connected || !state.activeOrgId) {
+      idpBody.innerHTML = `<tr><td colspan="3" class="empty-state">Select an organization to manage external SAML IdPs.</td></tr>`;
+    } else if (!state.samlIdps.length) {
+      idpBody.innerHTML = `<tr><td colspan="3" class="empty-state"><strong>No external SAML IdPs</strong>Connect Okta, ADFS, or Shibboleth so Keyward acts as a SAML 2.0 SP.</td></tr>`;
+    } else {
+      idpBody.innerHTML = state.samlIdps
+        .map((idp) => {
+          const acs = `${window.location.origin}/saml/sp/${orgSlug}/${idp.slug}/acs`;
+          const meta = `${window.location.origin}/saml/sp/${orgSlug}/${idp.slug}/metadata`;
+          return `
+            <tr>
+              <td>
+                <strong>${esc(idp.name)}</strong>
+                <div class="muted mono" style="font-size:11px;">slug: ${esc(idp.slug)}</div>
+              </td>
+              <td class="mono muted" style="font-size:11.5px;">${esc(idp.sso_url)}</td>
+              <td>
+                <div class="actions-cell">
+                  <button class="icon-btn ok" type="button" data-action="copy-text" data-val="${esc(meta)}" data-tooltip="Copy Keyward SP Metadata URL">${ICON.extLink}</button>
+                  <button class="icon-btn" type="button" data-action="copy-text" data-val="${esc(acs)}" data-tooltip="Copy Keyward SP ACS URL">${ICON.copy}</button>
+                  <button class="icon-btn danger" type="button" data-action="delete-saml-idp" data-id="${esc(idp.id)}" data-tooltip="Delete SAML IdP">${ICON.trash}</button>
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join("");
+    }
+  }
+
+  function openCreateLdapDrawer() {
+    if (!state.connected) return openAuthModal();
+    if (!state.activeOrgId) return toast("Select an organization first", "error");
+    openDrawer({
+      title: "Add LDAP / Active Directory",
+      bodyHtml: `
+        <form id="drawer-form-ldap">
+          <div class="grid-2">
+            <div class="field"><label class="field-label" for="d-ldap-name">Directory Name</label><input type="text" id="d-ldap-name" placeholder="Corp Active Directory" required /></div>
+            <div class="field"><label class="field-label" for="d-ldap-slug">Slug</label><input type="text" id="d-ldap-slug" placeholder="corp-ad" required /></div>
+          </div>
+          <div class="field"><label class="field-label" for="d-ldap-url">LDAP Server URL (ldap:// or ldaps://)</label><input type="text" id="d-ldap-url" placeholder="ldaps://ldap.acme.internal:636" required /></div>
+          <div class="grid-2">
+            <div class="field"><label class="field-label" for="d-ldap-binddn">Service Bind DN</label><input type="text" id="d-ldap-binddn" placeholder="cn=readonly,dc=acme,dc=com" required /></div>
+            <div class="field"><label class="field-label" for="d-ldap-bindpw">Service Bind Password</label><input type="password" id="d-ldap-bindpw" required /></div>
+          </div>
+          <div class="field"><label class="field-label" for="d-ldap-basedn">Base DN</label><input type="text" id="d-ldap-basedn" placeholder="ou=users,dc=acme,dc=com" required /></div>
+          <div class="field"><label class="field-label" for="d-ldap-ufilter">User Search Filter</label><input type="text" id="d-ldap-ufilter" value="(&(objectClass=inetOrgPerson)(|(uid={username})(mail={username})))" required /></div>
+          <div class="grid-2">
+            <div class="field"><label class="field-label" for="d-ldap-gfilter">Group Filter (optional)</label><input type="text" id="d-ldap-gfilter" placeholder="(objectClass=groupOfNames)" /></div>
+            <div class="field"><label class="field-label" for="d-ldap-sync">Periodic Sync (secs, 0 = manual)</label><input type="number" id="d-ldap-sync" min="0" value="0" /></div>
+          </div>
+          <label class="checkbox-pill"><input type="checkbox" id="d-ldap-starttls" />Use StartTLS upgrade</label>
+        </form>
+      `,
+      footHtml: `<button class="btn btn-secondary" type="button" id="d-cancel">Cancel</button><button class="btn btn-primary" type="submit" form="drawer-form-ldap">Save Directory</button>`,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        drawer.querySelector("#drawer-form-ldap").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          try {
+            const created = await api(`/api/v1/orgs/${state.activeOrgId}/ldap-directories`, {
+              method: "POST",
+              body: {
+                name: drawer.querySelector("#d-ldap-name").value.trim(),
+                slug: drawer.querySelector("#d-ldap-slug").value.trim(),
+                server_url: drawer.querySelector("#d-ldap-url").value.trim(),
+                bind_dn: drawer.querySelector("#d-ldap-binddn").value.trim(),
+                bind_password: drawer.querySelector("#d-ldap-bindpw").value,
+                base_dn: drawer.querySelector("#d-ldap-basedn").value.trim(),
+                user_filter: drawer.querySelector("#d-ldap-ufilter").value.trim(),
+                group_filter: drawer.querySelector("#d-ldap-gfilter").value.trim() || null,
+                sync_interval_secs: Number(drawer.querySelector("#d-ldap-sync").value) || 0,
+                start_tls: drawer.querySelector("#d-ldap-starttls").checked,
+                enabled: true,
+              },
+            });
+            toast(`Added LDAP directory "${created.name}"`, "success");
+            closeDrawer();
+            await loadOrgScopeData();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+      },
+    });
+  }
+
+  function openCreateSamlSpDrawer() {
+    if (!state.connected) return openAuthModal();
+    if (!state.activeOrgId) return toast("Select an organization first", "error");
+    openDrawer({
+      title: "Add SAML 2.0 Service Provider",
+      bodyHtml: `
+        <form id="drawer-form-saml-sp">
+          <div class="field"><label class="field-label" for="d-ssp-name">Application Name</label><input type="text" id="d-ssp-name" placeholder="AWS IAM Identity Center" required /></div>
+          <div class="field"><label class="field-label" for="d-ssp-entity">SP Entity ID</label><input type="text" id="d-ssp-entity" placeholder="https://sp.example.com/metadata" required /></div>
+          <div class="field"><label class="field-label" for="d-ssp-acs">Assertion Consumer Service (ACS) URL</label><input type="url" id="d-ssp-acs" placeholder="https://sp.example.com/saml/acs" required /></div>
+          <label class="checkbox-pill"><input type="checkbox" id="d-ssp-sign" checked />Sign SAML assertions with RSA-SHA256 XML-DSig</label>
+        </form>
+      `,
+      footHtml: `<button class="btn btn-secondary" type="button" id="d-cancel">Cancel</button><button class="btn btn-primary" type="submit" form="drawer-form-saml-sp">Register SAML SP</button>`,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        drawer.querySelector("#drawer-form-saml-sp").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          try {
+            const created = await api(`/api/v1/orgs/${state.activeOrgId}/saml/sps`, {
+              method: "POST",
+              body: {
+                name: drawer.querySelector("#d-ssp-name").value.trim(),
+                entity_id: drawer.querySelector("#d-ssp-entity").value.trim(),
+                acs_url: drawer.querySelector("#d-ssp-acs").value.trim(),
+                sign_assertions: drawer.querySelector("#d-ssp-sign").checked,
+                enabled: true,
+              },
+            });
+            toast(`Registered SAML SP "${created.name}"`, "success");
+            closeDrawer();
+            await loadOrgScopeData();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+      },
+    });
+  }
+
+  function openCreateSamlIdpDrawer() {
+    if (!state.connected) return openAuthModal();
+    if (!state.activeOrgId) return toast("Select an organization first", "error");
+    openDrawer({
+      title: "Add External SAML 2.0 Identity Provider",
+      bodyHtml: `
+        <form id="drawer-form-saml-idp">
+          <div class="grid-2">
+            <div class="field"><label class="field-label" for="d-sidp-name">Provider Name</label><input type="text" id="d-sidp-name" placeholder="Okta SAML" required /></div>
+            <div class="field"><label class="field-label" for="d-sidp-slug">Slug</label><input type="text" id="d-sidp-slug" placeholder="okta-saml" required /></div>
+          </div>
+          <div class="field"><label class="field-label" for="d-sidp-entity">IdP Entity ID</label><input type="text" id="d-sidp-entity" placeholder="http://www.okta.com/exk123" required /></div>
+          <div class="field"><label class="field-label" for="d-sidp-sso">IdP Single Sign-On URL</label><input type="url" id="d-sidp-sso" placeholder="https://acme.okta.com/app/sso/saml" required /></div>
+          <div class="field"><label class="field-label" for="d-sidp-cert">IdP Signing X.509 Certificate (PEM)</label><textarea id="d-sidp-cert" rows="4" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----" required></textarea></div>
+          <label class="checkbox-pill"><input type="checkbox" id="d-sidp-jit" checked />Auto-create users on first SAML login (JIT)</label>
+          <label class="checkbox-pill" style="margin-top:8px;"><input type="checkbox" id="d-sidp-link" />Auto-link existing local accounts by verified email</label>
+        </form>
+      `,
+      footHtml: `<button class="btn btn-secondary" type="button" id="d-cancel">Cancel</button><button class="btn btn-primary" type="submit" form="drawer-form-saml-idp">Save SAML IdP</button>`,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        drawer.querySelector("#drawer-form-saml-idp").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          try {
+            const created = await api(`/api/v1/orgs/${state.activeOrgId}/saml/idps`, {
+              method: "POST",
+              body: {
+                name: drawer.querySelector("#d-sidp-name").value.trim(),
+                slug: drawer.querySelector("#d-sidp-slug").value.trim(),
+                entity_id: drawer.querySelector("#d-sidp-entity").value.trim(),
+                sso_url: drawer.querySelector("#d-sidp-sso").value.trim(),
+                x509_cert_pem: drawer.querySelector("#d-sidp-cert").value.trim(),
+                auto_create_user: drawer.querySelector("#d-sidp-jit").checked,
+                auto_link_verified_email: drawer.querySelector("#d-sidp-link").checked,
+                enabled: true,
+              },
+            });
+            toast(`Added external SAML IdP "${created.name}"`, "success");
+            closeDrawer();
+            await loadOrgScopeData();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+      },
+    });
+  }
+
+  $("btn-new-ldap").addEventListener("click", openCreateLdapDrawer);
+  $("btn-new-saml-sp").addEventListener("click", openCreateSamlSpDrawer);
+  $("btn-new-saml-idp").addEventListener("click", openCreateSamlIdpDrawer);
+  $("btn-copy-saml-idp-meta").addEventListener("click", () => {
+    const activeOrg = state.orgs.find((o) => o.id === state.activeOrgId);
+    const slug = activeOrg?.slug || "acme";
+    copyText(`${window.location.origin}/saml/idp/${slug}/metadata`, "SAML IdP Metadata URL copied");
+  });
+  $("btn-rotate-saml-key").addEventListener("click", async () => {
+    if (!state.connected) return openAuthModal();
+    const ok = await confirmDialog({
+      title: "Rotate SAML 2.0 X.509 Signing Certificate?",
+      message: "A fresh RSA-2048 X.509 signing certificate will be generated and promoted as active. Previous certificates remain published in IdP Metadata XML for zero-downtime rollover.",
+      confirmText: "Rotate Certificate",
+      danger: false,
+    });
+    if (!ok) return;
+    try {
+      const k = await api("/api/v1/saml/keys/rotate", { method: "POST" });
+      toast(`Rotated SAML X.509 key → ${k.kid}`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // =========================================================================
   // Delegated Table Action Handler (All Icon Buttons & Role Revoke Chips)
   // =========================================================================
   document.addEventListener("click", async (e) => {
@@ -3374,6 +3664,40 @@
           await loadOrgScopeData();
           break;
         }
+
+        case "test-ldap": {
+          const res = await api(`/api/v1/ldap-directories/${id}/test`, { method: "POST" });
+          toast(res.message || "LDAP bind succeeded", "success");
+          break;
+        }
+
+        case "sync-ldap": {
+          const rep = await api(`/api/v1/ldap-directories/${id}/sync`, { method: "POST" });
+          toast(`LDAP sync done: +${rep.users_created} users, ${rep.groups_synced} groups`, "success");
+          await loadOrgScopeData();
+          break;
+        }
+
+        case "delete-ldap": {
+          await api(`/api/v1/ldap-directories/${id}`, { method: "DELETE" });
+          toast("Deleted LDAP directory", "success");
+          await loadOrgScopeData();
+          break;
+        }
+
+        case "delete-saml-sp": {
+          await api(`/api/v1/saml/sps/${id}`, { method: "DELETE" });
+          toast("Deleted SAML Service Provider", "success");
+          await loadOrgScopeData();
+          break;
+        }
+
+        case "delete-saml-idp": {
+          await api(`/api/v1/saml/idps/${id}`, { method: "DELETE" });
+          toast("Deleted SAML Identity Provider", "success");
+          await loadOrgScopeData();
+          break;
+        }
       }
     } catch (err) {
       toast(err.message, "error");
@@ -3395,6 +3719,10 @@
       { label: "Go to Policies & Domains", sub: "Navigation", run: () => switchTab("policies") },
       { label: "Go to Webhooks & Dev Outbox", sub: "Navigation", run: () => switchTab("webhooks") },
       { label: "Go to External SSO & SCIM 2.0", sub: "Navigation", run: () => switchTab("federation") },
+      { label: "Go to LDAP / AD & SAML 2.0", sub: "Navigation", run: () => switchTab("enterprise") },
+      { label: "Add LDAP / Active Directory", sub: "Action", run: () => openCreateLdapDrawer() },
+      { label: "Add SAML 2.0 Service Provider", sub: "Action", run: () => openCreateSamlSpDrawer() },
+      { label: "Add External SAML 2.0 IdP", sub: "Action", run: () => openCreateSamlIdpDrawer() },
       { label: "Add External Identity Provider", sub: "Action", run: () => openCreateIdpDrawer() },
       { label: "Issue SCIM 2.0 Provisioning Token", sub: "Action", run: () => openCreateScimTokenDrawer() },
       { label: "Create New Organization", sub: "Action", run: () => openCreateOrgDrawer(null) },

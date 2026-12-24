@@ -6,9 +6,11 @@ description = "High-performance, single-binary, multi-tenant Identity Provider (
 license = "Apache-2.0"
 
 [features]
-default = ["sqlite"]
+default = ["sqlite", "ldap", "saml"]
 sqlite = ["sqlx/sqlite"]
 postgres = ["sqlx/postgres"]
+ldap = ["dep:ldap3"]
+saml = ["dep:rsa", "dep:flate2", "dep:quick-xml", "dep:x509-parser", "dep:rcgen"]
 
 [dependencies]
 # HTTP & Async
@@ -68,6 +70,16 @@ rust-embed = "8"
 
 # Sandboxed WebAssembly Hooks (no WASI / filesystem / network)
 wasmtime = { version = "29", default-features = false, features = ["cranelift", "runtime"] }
+
+# Pure-Rust LDAP / Active Directory Federation (optional feature `ldap`, enabled by default)
+ldap3 = { version = "0.11", optional = true, default-features = false, features = ["tls-rustls"] }
+
+# Pure-Rust SAML 2.0 IdP & SP (optional feature `saml`, enabled by default)
+flate2 = { version = "1", optional = true }
+quick-xml = { version = "0.37", optional = true }
+rcgen = { version = "0.13", optional = true, default-features = false, features = ["crypto", "ring", "pem"] }
+rsa = { version = "0.9", optional = true, features = ["sha2", "pem"] }
+x509-parser = { version = "0.16", optional = true }
 
 [dev-dependencies]
 http-body-util = "0.1"

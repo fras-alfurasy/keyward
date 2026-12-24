@@ -54,19 +54,48 @@ pub async fn login(
     core.rate_limiter
         .check_account(&format!("{org_scope}:{}", req.identifier), "/auth/login")?;
 
-    let output = core
+    let login_ctx = LoginContext {
+        ip_address: meta.ip_address,
+        user_agent: meta.user_agent,
+    };
+
+    let output = match core
         .auth
         .login_with_password(
             req.org_id,
             req.org_slug.as_deref(),
             &req.identifier,
             &req.password,
-            LoginContext {
-                ip_address: meta.ip_address,
-                user_agent: meta.user_agent,
-            },
+            login_ctx.clone(),
         )
-        .await?;
+        .await
+    {
+        Ok(out) => out,
+        Err(DomainError::Unauthorized(orig_err)) => {
+            // Fall back to pure-Rust LDAP / Active Directory bind-auth pass-through if configured
+            let resolved_org = match (req.org_id, req.org_slug.as_deref()) {
+                (Some(id), _) => Some(id),
+                (None, Some(slug)) => core.storage.orgs.get_by_slug(slug).await?.map(|o| o.id),
+                (None, None) => None,
+            };
+            if let Some(oid) = resolved_org {
+                if let Some(ldap_user) = core
+                    .ldap
+                    .try_bind_auth(oid, &req.identifier, &req.password)
+                    .await?
+                {
+                    core.auth
+                        .create_session_for_user(ldap_user, "ldap", login_ctx)
+                        .await?
+                } else {
+                    return Err(ApiError(DomainError::Unauthorized(orig_err)));
+                }
+            } else {
+                return Err(ApiError(DomainError::Unauthorized(orig_err)));
+            }
+        }
+        Err(other) => return Err(ApiError(other)),
+    };
 
     let cookie = build_session_cookie(
         &output.session_token,

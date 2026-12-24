@@ -8,6 +8,7 @@ pub mod health;
 pub mod lifecycle;
 pub mod middleware;
 pub mod oauth;
+pub mod protocols;
 pub mod ui;
 
 use crate::core::CoreServices;
@@ -53,6 +54,7 @@ pub fn build_router(core: CoreServices) -> Router {
         )
         // Phase 7: External SSO Brokering (Google, GitHub, Microsoft, Okta, Generic OIDC)
         .route("/auth/sso/providers", get(federation::list_public_providers))
+        .route("/auth/saml/providers", get(protocols::list_public_saml_idps))
         .route(
             "/auth/sso/{provider_slug}/start",
             get(federation::sso_start),
@@ -60,6 +62,27 @@ pub fn build_router(core: CoreServices) -> Router {
         .route(
             "/auth/sso/{provider_slug}/callback",
             get(federation::sso_callback),
+        )
+        // Phase 8: SAML 2.0 Identity Provider (IdP) & Service Provider (SP) Endpoints
+        .route(
+            "/saml/idp/{org_slug}/metadata",
+            get(protocols::saml_idp_metadata),
+        )
+        .route(
+            "/saml/idp/{org_slug}/sso",
+            get(protocols::saml_idp_sso_get).post(protocols::saml_idp_sso_post),
+        )
+        .route(
+            "/saml/sp/{org_slug}/{idp_slug}/metadata",
+            get(protocols::saml_sp_metadata),
+        )
+        .route(
+            "/saml/sp/{org_slug}/{idp_slug}/login",
+            get(protocols::saml_sp_login),
+        )
+        .route(
+            "/saml/sp/{org_slug}/{idp_slug}/acs",
+            post(protocols::saml_sp_acs),
         )
         // Phase 7: SCIM 2.0 Directory Provisioning (RFC 7643 / 7644)
         .route(
@@ -274,6 +297,41 @@ pub fn build_router(core: CoreServices) -> Router {
             "/api/v1/scim-tokens/{token_id}",
             delete(federation::revoke_scim_token),
         )
+        // Phase 8: Admin LDAP/AD Federation & SAML 2.0 SPs, IdPs, X.509 Key Rotation
+        .route(
+            "/api/v1/orgs/{org_id}/ldap-directories",
+            post(protocols::create_ldap_directory).get(protocols::list_ldap_directories),
+        )
+        .route(
+            "/api/v1/ldap-directories/{dir_id}",
+            delete(protocols::delete_ldap_directory),
+        )
+        .route(
+            "/api/v1/ldap-directories/{dir_id}/test",
+            post(protocols::test_ldap_directory),
+        )
+        .route(
+            "/api/v1/ldap-directories/{dir_id}/sync",
+            post(protocols::sync_ldap_directory),
+        )
+        .route(
+            "/api/v1/orgs/{org_id}/saml/sps",
+            post(protocols::create_saml_sp).get(protocols::list_saml_sps),
+        )
+        .route(
+            "/api/v1/saml/sps/{sp_id}",
+            delete(protocols::delete_saml_sp),
+        )
+        .route(
+            "/api/v1/orgs/{org_id}/saml/idps",
+            post(protocols::create_saml_idp).get(protocols::list_saml_idps),
+        )
+        .route(
+            "/api/v1/saml/idps/{idp_id}",
+            delete(protocols::delete_saml_idp),
+        )
+        .route("/api/v1/saml/keys", get(protocols::list_saml_keys))
+        .route("/api/v1/saml/keys/rotate", post(protocols::rotate_saml_key))
         // Headless-First Auth Flow State Machine API
         .route("/api/v1/flows/start", post(flows::start_flow))
         .route("/api/v1/flows/{flow_id}", get(flows::get_flow))

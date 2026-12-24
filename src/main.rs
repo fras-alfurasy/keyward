@@ -32,6 +32,7 @@ async fn main() -> Result<()> {
             let issuer = config.issuer();
             let storage = Storage::connect_and_migrate(&config.database_url).await?;
             let core = CoreServices::initialize(config, storage).await?;
+            core.ldap.spawn_periodic_sync_loop();
             let app = build_router(core);
 
             let listener = TcpListener::bind(listen_addr).await?;

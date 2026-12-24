@@ -31,6 +31,7 @@ use std::str::FromStr;
 mod phase5;
 mod phase6;
 mod phase7;
+mod phase8;
 
 static SQLITE_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations/sqlite");
 

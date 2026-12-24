@@ -83,3 +83,7 @@ define_id!(IdpId);
 define_id!(ExternalIdentityId);
 define_id!(DeviceCodeId);
 define_id!(ScimTokenId);
+define_id!(LdapDirectoryId);
+define_id!(SamlKeyId);
+define_id!(SamlSpId);
+define_id!(SamlIdpId);

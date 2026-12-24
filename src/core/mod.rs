@@ -4,11 +4,13 @@ pub mod crypto;
 pub mod flow;
 pub mod gitops;
 pub mod keys;
+pub mod ldap;
 pub mod lifecycle;
 pub mod notifier;
 pub mod oidc;
 pub mod passkey;
 pub mod rate_limit;
+pub mod saml;
 pub mod scim;
 pub mod sso;
 pub mod telemetry;
@@ -21,11 +23,13 @@ use crate::core::auth::AuthService;
 use crate::core::flow::FlowService;
 use crate::core::gitops::GitOpsService;
 use crate::core::keys::KeyManager;
+use crate::core::ldap::LdapService;
 use crate::core::lifecycle::LifecycleService;
 use crate::core::notifier::NotifierService;
 use crate::core::oidc::OidcService;
 use crate::core::passkey::PasskeyService;
 use crate::core::rate_limit::RateLimiter;
+use crate::core::saml::SamlService;
 use crate::core::scim::ScimService;
 use crate::core::sso::SsoService;
 use crate::core::telemetry::KeywardMetrics;
@@ -54,6 +58,8 @@ pub struct CoreServices {
     pub lifecycle: LifecycleService,
     pub sso: SsoService,
     pub scim: ScimService,
+    pub ldap: LdapService,
+    pub saml: SamlService,
 }
 
 impl CoreServices {
@@ -116,6 +122,14 @@ impl CoreServices {
             audit.clone(),
         );
         let scim = ScimService::new(storage.clone(), audit.clone());
+        let ldap = LdapService::new(storage.clone(), audit.clone());
+        let saml = SamlService::initialize(
+            config.clone(),
+            storage.clone(),
+            auth.clone(),
+            audit.clone(),
+        )
+        .await?;
 
         Ok(Self {
             config,
@@ -135,6 +149,8 @@ impl CoreServices {
             lifecycle,
             sso,
             scim,
+            ldap,
+            saml,
         })
     }
 }

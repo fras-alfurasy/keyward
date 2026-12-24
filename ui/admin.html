@@ -128,6 +128,17 @@
         <span class="nav-count" id="count-federation">—</span>
       </button>
 
+      <button class="nav-item" type="button" data-tab="enterprise">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="3" width="20" height="6" rx="1.5" />
+          <rect x="2" y="15" width="20" height="6" rx="1.5" />
+          <line x1="6" y1="6" x2="6.01" y2="6" />
+          <line x1="6" y1="18" x2="6.01" y2="18" />
+        </svg>
+        <span class="nav-label">LDAP &amp; SAML 2.0</span>
+        <span class="nav-count" id="count-enterprise">—</span>
+      </button>
+
       <div class="rail-footer">
         <a href="/login?org_slug=acme" class="rail-link" target="_blank" rel="noopener">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1058,6 +1069,93 @@
                   </thead>
                   <tbody id="scim-tbody"></tbody>
                 </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== TAB: LDAP / AD & SAML 2.0 ==================== -->
+        <section id="tab-enterprise" class="hidden">
+          <div class="page-header">
+            <div>
+              <h1>LDAP / Active Directory &amp; SAML 2.0</h1>
+              <p>Pure-Rust LDAP/AD bind-auth &amp; user/group sync plus SAML 2.0 IdP &amp; SP with RSA-SHA256 XML-DSig assertions and zero-downtime X.509 certificate rotation.</p>
+            </div>
+            <div class="header-actions">
+              <a href="/docs/ldap-saml" target="_blank" rel="noopener" class="btn btn-secondary">LDAP &amp; SAML Guide →</a>
+              <button class="btn btn-secondary" id="btn-rotate-saml-key" type="button">Rotate SAML X.509 Cert</button>
+              <button class="btn btn-secondary" id="btn-new-ldap" type="button">+ Add LDAP / AD</button>
+              <button class="btn btn-secondary" id="btn-new-saml-idp" type="button">+ Add SAML IdP</button>
+              <button class="btn btn-primary" id="btn-new-saml-sp" type="button">+ Add SAML SP</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>LDAP / Active Directory Federation</h2>
+              <span class="badge blue" id="ldap-total-badge">0 directories</span>
+            </div>
+            <div class="panel-body flush">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Directory</th>
+                      <th>Server &amp; Base DN</th>
+                      <th>Sync Mode</th>
+                      <th>Last Synced</th>
+                      <th class="align-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ldap-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-head">
+                <h2>SAML 2.0 Service Providers (Keyward as IdP)</h2>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <button class="btn btn-secondary btn-sm" id="btn-copy-saml-idp-meta" type="button">Copy IdP Metadata URL</button>
+                  <span class="badge ok" id="saml-sps-badge">0 SPs</span>
+                </div>
+              </div>
+              <div class="panel-body flush">
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Service Provider</th>
+                        <th>ACS URL</th>
+                        <th class="align-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody id="saml-sps-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h2>SAML 2.0 External IdPs (Keyward as SP)</h2>
+                <span class="badge purple" id="saml-idps-badge">0 IdPs</span>
+              </div>
+              <div class="panel-body flush">
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Identity Provider</th>
+                        <th>SSO URL</th>
+                        <th class="align-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody id="saml-idps-tbody"></tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </div>

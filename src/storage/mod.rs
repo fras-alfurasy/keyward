@@ -8,10 +8,11 @@ pub mod sqlite;
 use crate::domain::error::DomainError;
 use crate::storage::traits::{
     AuditLogRepository, AuthCodeRepository, AuthFlowRepository, ClientRepository,
-    DeviceCodeRepository, GroupRepository, HealthRepository, IdpRepository, OrgDomainRepository,
-    OrgPolicyRepository, OrgRepository, OutboxRepository, PasskeyRepository, PatRepository,
-    PermissionRepository, ProjectRepository, RefreshTokenRepository, RoleRepository,
-    ScimTokenRepository, SessionRepository, SigningKeyRepository, TotpRepository, UserRepository,
+    DeviceCodeRepository, GroupRepository, HealthRepository, IdpRepository,
+    LdapDirectoryRepository, OrgDomainRepository, OrgPolicyRepository, OrgRepository,
+    OutboxRepository, PasskeyRepository, PatRepository, PermissionRepository, ProjectRepository,
+    RefreshTokenRepository, RoleRepository, SamlRepository, ScimTokenRepository,
+    SessionRepository, SigningKeyRepository, TotpRepository, UserRepository,
     VerificationTokenRepository, WasmHookRepository, WebhookRepository,
 };
 use anyhow::{bail, Result};
@@ -45,6 +46,8 @@ pub struct Storage {
     pub idps: Arc<dyn IdpRepository>,
     pub device_codes: Arc<dyn DeviceCodeRepository>,
     pub scim_tokens: Arc<dyn ScimTokenRepository>,
+    pub ldap_directories: Arc<dyn LdapDirectoryRepository>,
+    pub saml: Arc<dyn SamlRepository>,
 }
 
 impl Storage {
@@ -98,6 +101,8 @@ impl Storage {
             + IdpRepository
             + DeviceCodeRepository
             + ScimTokenRepository
+            + LdapDirectoryRepository
+            + SamlRepository
             + 'static,
     {
         Self {
@@ -126,7 +131,9 @@ impl Storage {
             outbox: backend.clone(),
             idps: backend.clone(),
             device_codes: backend.clone(),
-            scim_tokens: backend,
+            scim_tokens: backend.clone(),
+            ldap_directories: backend.clone(),
+            saml: backend,
         }
     }
 }
