@@ -764,23 +764,59 @@ table.compare tr:last-child td { border-bottom: none; }
 
 /* =========================================================================
    MINTLIFY / STRIPE-GRADE 3-COLUMN DOCUMENTATION PORTAL
+   Independent Viewport-Locked Scroll Panes (Sidebar + Content + TOC)
    ========================================================================= */
+body.docs-body {
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+body.docs-body .navbar {
+  flex-shrink: 0;
+}
+
 .docs-shell {
-  max-width: 1380px;
+  width: 100%;
+  max-width: 1420px;
   margin: 0 auto;
+  flex: 1;
+  min-height: 0;
   display: grid;
-  grid-template-columns: 268px minmax(0, 1fr) 224px;
-  gap: 34px;
-  padding: 26px 24px 80px;
+  grid-template-columns: 276px minmax(0, 1fr) 236px;
+  overflow: hidden;
+}
+
+.docs-sidebar,
+.docs-content,
+.docs-toc {
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.docs-sidebar::-webkit-scrollbar,
+.docs-content::-webkit-scrollbar,
+.docs-toc::-webkit-scrollbar {
+  width: 6px;
+}
+.docs-sidebar::-webkit-scrollbar-thumb,
+.docs-content::-webkit-scrollbar-thumb,
+.docs-toc::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+.docs-sidebar::-webkit-scrollbar-track,
+.docs-content::-webkit-scrollbar-track,
+.docs-toc::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .docs-sidebar {
-  position: sticky;
-  top: 74px;
-  align-self: start;
-  max-height: calc(100vh - 92px);
-  overflow-y: auto;
-  padding-right: 10px;
+  padding: 22px 16px 44px 24px;
+  border-right: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
 }
 
 .docs-search {
@@ -835,8 +871,14 @@ table.compare tr:last-child td { border-bottom: none; }
   background: var(--accent);
 }
 
-.docs-content { min-width: 0; }
+.docs-content {
+  min-width: 0;
+  padding: 26px 32px 72px;
+  scroll-behavior: smooth;
+}
 .docs-article {
+  max-width: 860px;
+  margin: 0 auto;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 18px;
@@ -1083,9 +1125,8 @@ table.compare tr:last-child td { border-bottom: none; }
 
 /* Right TOC */
 .docs-toc {
-  position: sticky;
-  top: 74px;
-  align-self: start;
+  padding: 26px 24px 44px 18px;
+  border-left: 1px solid var(--border);
   font-size: 12.5px;
 }
 .docs-toc-title {
@@ -1267,8 +1308,10 @@ table.compare tr:last-child td { border-bottom: none; }
   .nav-links { display: none; }
 }
 @media (max-width: 760px) {
-  .docs-shell { grid-template-columns: 1fr; }
-  .docs-sidebar { position: static; max-height: none; }
+  body.docs-body { height: auto; overflow: visible; }
+  .docs-shell { grid-template-columns: 1fr; overflow: visible; height: auto; }
+  .docs-sidebar { height: auto; overflow: visible; border-right: none; border-bottom: 1px solid var(--border); padding: 18px 20px; }
+  .docs-content { height: auto; overflow: visible; padding: 18px 16px 56px; }
   .docs-article { padding: 24px 20px; }
   .doc-cards, .doc-footer-nav { grid-template-columns: 1fr; }
 }

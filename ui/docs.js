@@ -25,17 +25,35 @@
   }
 
   // =========================================================================
-  // 2. Reading Progress Bar
+  // 2. Reading Progress Bar (Tracks Independent .docs-content Scroll Pane)
   // =========================================================================
   const progressBar = document.getElementById("read-progress");
+  const docsContent = document.querySelector(".docs-content");
+
+  function isPaneScrollMode() {
+    return (
+      docsContent &&
+      window.innerWidth > 760 &&
+      docsContent.scrollHeight > docsContent.clientHeight + 2
+    );
+  }
+
   function updateProgress() {
     if (!progressBar) return;
-    const doc = document.documentElement;
-    const max = Math.max(1, doc.scrollHeight - window.innerHeight);
-    const pct = Math.min(100, Math.max(0, (window.scrollY / max) * 100));
-    progressBar.style.width = `${pct.toFixed(1)}%`;
+    let pct = 0;
+    if (isPaneScrollMode()) {
+      const max = Math.max(1, docsContent.scrollHeight - docsContent.clientHeight);
+      pct = (docsContent.scrollTop / max) * 100;
+    } else if (window.innerWidth <= 760) {
+      const doc = document.documentElement;
+      const max = Math.max(1, doc.scrollHeight - window.innerHeight);
+      pct = (window.scrollY / max) * 100;
+    }
+    progressBar.style.width = `${Math.min(100, Math.max(0, pct)).toFixed(1)}%`;
   }
+  if (docsContent) docsContent.addEventListener("scroll", updateProgress, { passive: true });
   window.addEventListener("scroll", updateProgress, { passive: true });
+  window.addEventListener("resize", updateProgress, { passive: true });
 
   // =========================================================================
   // 3. Clean Single-Pass IDE Syntax Highlighter
@@ -209,6 +227,15 @@
       .join("");
 
     const tocLinks = Array.from(dynamicTocEl.querySelectorAll("a"));
+    tocLinks.forEach((a) => {
+      a.addEventListener("click", (e) => {
+        const target = document.getElementById(a.dataset.tocId);
+        if (!target) return;
+        e.preventDefault();
+        scrollToHeading(target);
+      });
+    });
+
     tocObserver = new IntersectionObserver(
       (entries) => {
         const visible = entries.filter((e) => e.isIntersecting);
@@ -216,9 +243,26 @@
         const activeId = visible[0].target.id;
         tocLinks.forEach((a) => a.classList.toggle("active", a.dataset.tocId === activeId));
       },
-      { rootMargin: "-90px 0px -65% 0px", threshold: 0.05 }
+      {
+        root: window.innerWidth > 760 ? docsContent : null,
+        rootMargin: "-16px 0px -65% 0px",
+        threshold: 0.05,
+      }
     );
     headings.forEach((h) => tocObserver.observe(h));
+  }
+
+  function scrollToHeading(targetEl) {
+    if (docsContent && window.innerWidth > 760) {
+      const containerTop = docsContent.getBoundingClientRect().top;
+      const targetTop = targetEl.getBoundingClientRect().top;
+      docsContent.scrollTo({
+        top: Math.max(0, docsContent.scrollTop + (targetTop - containerTop) - 24),
+        behavior: "smooth",
+      });
+    } else {
+      targetEl.scrollIntoView({ behavior: "smooth" });
+    }
   }
 
   function activatePage(pageId, { pushState = true, scrollTop = true, headingId = "" } = {}) {
@@ -286,10 +330,14 @@
     if (headingId) {
       const targetHeading = document.getElementById(headingId);
       if (targetHeading) {
-        targetHeading.scrollIntoView({ behavior: "smooth" });
+        scrollToHeading(targetHeading);
       }
     } else if (scrollTop) {
-      window.scrollTo({ top: 0, behavior: "instant" });
+      if (docsContent && window.innerWidth > 760) {
+        docsContent.scrollTo({ top: 0, behavior: "instant" });
+      } else {
+        window.scrollTo({ top: 0, behavior: "instant" });
+      }
     }
     updateProgress();
   }
