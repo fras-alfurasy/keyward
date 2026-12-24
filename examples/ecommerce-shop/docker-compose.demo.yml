@@ -10,6 +10,7 @@ services:
       - ./examples/ecommerce-shop/keyward-shop.yaml:/app/bootstrap/keyward-shop.yaml:ro
     environment:
       # Auto-apply NovaShop's org, roles, permissions, and OAuth 2.1 client on every boot!
+      KEYWARD_ISSUER_URL: ${KEYWARD_PUBLIC_URL:-http://localhost:8080}
       KEYWARD_BOOTSTRAP_CONFIG: /app/bootstrap/keyward-shop.yaml
       KEYWARD_CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
 
@@ -26,8 +27,8 @@ services:
     environment:
       PORT: 3000
       APP_URL: http://localhost:3000
-      # Browser redirects & JWT `iss` check use localhost:8080:
-      KEYWARD_PUBLIC_URL: http://localhost:8080
+      # Browser redirects & JWT `iss` check use the same public URL as KEYWARD_ISSUER_URL:
+      KEYWARD_PUBLIC_URL: ${KEYWARD_PUBLIC_URL:-http://localhost:8080}
       # Container-to-container token exchange, JWKS & userinfo use Docker DNS:
       KEYWARD_INTERNAL_URL: http://keyward:8080
       KEYWARD_ORG_SLUG: novashop

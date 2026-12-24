@@ -4,7 +4,7 @@
 
 KEYWARD_LISTEN_ADDR ?= 127.0.0.1:8080
 KEYWARD_DATABASE_URL ?= sqlite://keyward.db?mode=rwc
-KEYWARD_ISSUER_URL ?= http://127.0.0.1:8080
+KEYWARD_ISSUER_URL ?= http://localhost:8080
 KEYWARD_ADMIN_API_KEY ?= dev-admin-secret
 SEED_FILE ?= config/seed-identity.yaml
 RUST_LOG ?= keyward=info,tower_http=info
