@@ -1345,7 +1345,7 @@
               Roles are project-scoped labels automatically emitted in every user's JWT <span class="mono">"roles": [...]</span> claim.
               Use broad roles (<span class="mono">admin</span>, <span class="mono">viewer</span>) or fine-grained <span class="mono">resource:action</span> permissions (<span class="mono">billing:read</span>),
               or expand roles into custom claims with a Wasmtime hook.
-              <a href="/docs#rbac-roles" target="_blank" rel="noopener">Read RBAC Guide →</a>
+              <a href="/docs/rbac-roles" target="_blank" rel="noopener">Read RBAC Guide →</a>
             </p>
           </div>
         </div>

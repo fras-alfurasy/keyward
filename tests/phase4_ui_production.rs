@@ -95,6 +95,21 @@ async fn embedded_ui_assets_and_health_readiness_probes() {
     assert!(docs_html.contains("Keyward Developer Documentation"));
     assert!(docs_html.contains("/assets/docs.js"));
 
+    // Multi-page docs sub-routes serve the embedded docs shell cleanly
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/docs/rbac-roles")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let sub_docs_html = body_text(resp).await;
+    assert!(sub_docs_html.contains("/assets/docs.js"));
+
     let resp = app
         .clone()
         .oneshot(Request::builder().uri("/login").body(Body::empty()).unwrap())

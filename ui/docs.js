@@ -1,7 +1,9 @@
 (() => {
   "use strict";
 
-  // ---- 1. Shared Dark / Light Theme Toggle ----
+  // =========================================================================
+  // 1. Shared Dark / Light Theme Toggle
+  // =========================================================================
   function applyTheme(theme) {
     const isLight = theme === "light";
     document.documentElement.setAttribute("data-theme", isLight ? "light" : "dark");
@@ -22,46 +24,31 @@
     });
   }
 
-  // ---- 2. Reading Progress Bar ----
+  // =========================================================================
+  // 2. Reading Progress Bar
+  // =========================================================================
   const progressBar = document.getElementById("read-progress");
-  if (progressBar) {
-    window.addEventListener(
-      "scroll",
-      () => {
-        const doc = document.documentElement;
-        const max = Math.max(1, doc.scrollHeight - window.innerHeight);
-        const pct = Math.min(100, Math.max(0, (window.scrollY / max) * 100));
-        progressBar.style.width = `${pct.toFixed(1)}%`;
-      },
-      { passive: true }
-    );
+  function updateProgress() {
+    if (!progressBar) return;
+    const doc = document.documentElement;
+    const max = Math.max(1, doc.scrollHeight - window.innerHeight);
+    const pct = Math.min(100, Math.max(0, (window.scrollY / max) * 100));
+    progressBar.style.width = `${pct.toFixed(1)}%`;
   }
+  window.addEventListener("scroll", updateProgress, { passive: true });
 
-  // ---- 3. Clean Single-Pass IDE Syntax Highlighter ----
+  // =========================================================================
+  // 3. Clean Single-Pass IDE Syntax Highlighter
+  // =========================================================================
   function escHtml(s) {
-    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
   }
 
   const TOKEN_RE =
     /("(?:\\.|[^"\n])*"|'(?:\\.|[^'\n])*'|\b(?:GET|POST|PUT|DELETE|curl|make|cargo|keyward|rustup)\b|\b(?:pub|extern|fn|let|mut|static|struct|import|from|export|async|function|const|return|if|throw|def|new|true|false|raise)\b|\b\d+(?:\.\d+)?\b)/g;
-
-  function highlightCode(raw) {
-    return raw
-      .split("\n")
-      .map((line) => {
-        const trimmed = line.trim();
-        if (trimmed.startsWith("#") || trimmed.startsWith("//")) {
-          return `<span class="tok-c">${escHtml(line)}</span>`;
-        }
-        // Highlight YAML key prefix before tokenizing value
-        const yamlKey = line.match(/^(\s*-?\s*)([a-zA-Z0-9_-]+)(:\s*)(.*)$/);
-        if (yamlKey && !trimmed.startsWith("http") && !trimmed.startsWith("curl")) {
-          return `${escHtml(yamlKey[1])}<span class="tok-p">${escHtml(yamlKey[2])}</span>${escHtml(yamlKey[3])}${tokenizeChunk(yamlKey[4])}`;
-        }
-        return tokenizeChunk(line);
-      })
-      .join("\n");
-  }
 
   function tokenizeChunk(text) {
     let out = "";
@@ -86,13 +73,32 @@
     return out;
   }
 
+  function highlightCode(raw) {
+    return raw
+      .split("\n")
+      .map((line) => {
+        const trimmed = line.trim();
+        if (trimmed.startsWith("#") || trimmed.startsWith("//")) {
+          return `<span class="tok-c">${escHtml(line)}</span>`;
+        }
+        const yamlKey = line.match(/^(\s*-?\s*)([a-zA-Z0-9_-]+)(:\s*)(.*)$/);
+        if (yamlKey && !trimmed.startsWith("http") && !trimmed.startsWith("curl")) {
+          return `${escHtml(yamlKey[1])}<span class="tok-p">${escHtml(yamlKey[2])}</span>${escHtml(yamlKey[3])}${tokenizeChunk(yamlKey[4])}`;
+        }
+        return tokenizeChunk(line);
+      })
+      .join("\n");
+  }
+
   document.querySelectorAll("pre[data-lang]").forEach((pre) => {
     const raw = pre.textContent;
     pre.dataset.raw = raw;
     pre.innerHTML = highlightCode(raw);
   });
 
-  // ---- 4. Copy Buttons (Single Code Blocks & Multi-Tab Code Groups) ----
+  // =========================================================================
+  // 4. Copy Buttons & Multi-Tab Code Groups
+  // =========================================================================
   async function copyWithFeedback(btn, text) {
     try {
       await navigator.clipboard.writeText(text);
@@ -138,7 +144,172 @@
     }
   });
 
-  // ---- 5. Upgraded Live API Explorer Playground ----
+  // =========================================================================
+  // 5. True Multi-Page Router (/docs + /docs/<slug>) + Dynamic Page TOC
+  // =========================================================================
+  const pages = Array.from(document.querySelectorAll(".docs-section"));
+  const pageIds = pages.map((p) => p.id);
+  const navLinks = Array.from(document.querySelectorAll(".docs-nav-link"));
+  const dynamicTocEl = document.getElementById("dynamic-toc");
+  const crumbCatEl = document.getElementById("doc-crumb-cat");
+  const crumbPageEl = document.getElementById("doc-crumb-page");
+  const readTimeEl = document.getElementById("doc-read-time");
+  const prevBtn = document.getElementById("btn-prev-page");
+  const prevTitle = document.getElementById("prev-page-title");
+  const nextBtn = document.getElementById("btn-next-page");
+  const nextTitle = document.getElementById("next-page-title");
+
+  let tocObserver = null;
+  let playgroundBooted = false;
+
+  function pageHref(pageId) {
+    return pageId === "intro" ? "/docs" : `/docs/${pageId}`;
+  }
+
+  function slugFromUrl() {
+    // Support legacy /docs#rbac-roles links seamlessly
+    if (window.location.hash) {
+      const h = window.location.hash.slice(1);
+      if (pageIds.includes(h)) return h;
+    }
+    const clean = window.location.pathname.replace(/\/+$/, "");
+    if (clean === "/docs" || clean === "") return "intro";
+    const m = clean.match(/^\/docs\/(.+)$/);
+    if (m && pageIds.includes(m[1])) return m[1];
+    return "intro";
+  }
+
+  function buildDynamicToc(activeSection) {
+    if (!dynamicTocEl) return;
+    if (tocObserver) {
+      tocObserver.disconnect();
+      tocObserver = null;
+    }
+    const headings = Array.from(activeSection.querySelectorAll("h2, h3"));
+    if (!headings.length) {
+      dynamicTocEl.innerHTML = `<span class="muted" style="font-size:12px;">Overview page</span>`;
+      return;
+    }
+
+    headings.forEach((h, idx) => {
+      if (!h.id) {
+        const slug = h.textContent
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "");
+        h.id = `${activeSection.id}-${slug || idx}`;
+      }
+    });
+
+    dynamicTocEl.innerHTML = headings
+      .map(
+        (h, i) =>
+          `<a href="#${escHtml(h.id)}" class="${h.tagName === "H3" ? "toc-sub" : ""} ${i === 0 ? "active" : ""}" data-toc-id="${escHtml(h.id)}">${escHtml(h.textContent.trim())}</a>`
+      )
+      .join("");
+
+    const tocLinks = Array.from(dynamicTocEl.querySelectorAll("a"));
+    tocObserver = new IntersectionObserver(
+      (entries) => {
+        const visible = entries.filter((e) => e.isIntersecting);
+        if (!visible.length) return;
+        const activeId = visible[0].target.id;
+        tocLinks.forEach((a) => a.classList.toggle("active", a.dataset.tocId === activeId));
+      },
+      { rootMargin: "-90px 0px -65% 0px", threshold: 0.05 }
+    );
+    headings.forEach((h) => tocObserver.observe(h));
+  }
+
+  function activatePage(pageId, { pushState = true, scrollTop = true, headingId = "" } = {}) {
+    const id = pageIds.includes(pageId) ? pageId : "intro";
+    const idx = pageIds.indexOf(id);
+    const activeSection = pages[idx];
+
+    pages.forEach((p) => p.classList.toggle("active", p.id === id));
+    navLinks.forEach((l) => l.classList.toggle("active", l.dataset.page === id));
+
+    const title = activeSection.dataset.title || "Documentation";
+    const group = activeSection.dataset.group || "Docs";
+    document.title = `${title} — Keyward Docs`;
+    if (crumbCatEl) crumbCatEl.textContent = group;
+    if (crumbPageEl) crumbPageEl.textContent = title;
+
+    // Estimated reading time
+    if (readTimeEl) {
+      const words = (activeSection.textContent || "").trim().split(/\s+/).filter(Boolean).length;
+      const mins = Math.max(1, Math.round(words / 180));
+      readTimeEl.textContent = `${mins} min read`;
+    }
+
+    // Dynamic Previous / Next cards
+    const prevPage = idx > 0 ? pages[idx - 1] : null;
+    const nextPage = idx < pages.length - 1 ? pages[idx + 1] : null;
+
+    if (prevBtn && prevTitle) {
+      if (prevPage) {
+        prevBtn.classList.remove("disabled");
+        prevBtn.href = pageHref(prevPage.id);
+        prevBtn.dataset.page = prevPage.id;
+        prevTitle.textContent = prevPage.dataset.title || prevPage.id;
+      } else {
+        prevBtn.classList.add("disabled");
+      }
+    }
+
+    if (nextBtn && nextTitle) {
+      if (nextPage) {
+        nextBtn.classList.remove("disabled");
+        nextBtn.href = pageHref(nextPage.id);
+        nextBtn.dataset.page = nextPage.id;
+        nextTitle.textContent = nextPage.dataset.title || nextPage.id;
+      } else {
+        nextBtn.classList.add("disabled");
+      }
+    }
+
+    // Push clean multi-page URL (/docs or /docs/<slug>)
+    if (pushState) {
+      const targetUrl = pageHref(id) + (headingId ? `#${headingId}` : "");
+      if (window.location.pathname + window.location.hash !== targetUrl) {
+        history.pushState({ pageId: id }, "", targetUrl);
+      }
+    }
+
+    buildDynamicToc(activeSection);
+
+    if (id === "live-playground" && !playgroundBooted) {
+      playgroundBooted = true;
+      runPlayground("/readyz");
+    }
+
+    if (headingId) {
+      const targetHeading = document.getElementById(headingId);
+      if (targetHeading) {
+        targetHeading.scrollIntoView({ behavior: "smooth" });
+      }
+    } else if (scrollTop) {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+    updateProgress();
+  }
+
+  // Intercept all internal multi-page doc links ([data-page])
+  document.addEventListener("click", (e) => {
+    const link = e.target.closest("a[data-page]");
+    if (!link) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    activatePage(link.dataset.page, { pushState: true, scrollTop: true });
+  });
+
+  window.addEventListener("popstate", () => {
+    activatePage(slugFromUrl(), { pushState: false, scrollTop: true });
+  });
+
+  // =========================================================================
+  // 6. Upgraded Live API Explorer Playground
+  // =========================================================================
   const pgOut = document.getElementById("playground-out");
   const pgStatus = document.getElementById("pg-status");
   const pgLatency = document.getElementById("pg-latency");
@@ -182,54 +353,59 @@
       if (lastPgRaw) copyWithFeedback(pgCopy, lastPgRaw);
     });
   }
-  runPlayground("/readyz");
 
-  // ---- 6. Instant Sidebar Filter (`/` Shortcut) ----
+  // =========================================================================
+  // 7. Instant Sidebar Page Filter (`/` Shortcut)
+  // =========================================================================
   const search = document.getElementById("docs-search");
-  const navLinks = Array.from(document.querySelectorAll(".docs-nav-link"));
-
   if (search) {
     search.addEventListener("input", () => {
       const q = search.value.trim().toLowerCase();
       navLinks.forEach((link) => {
-        const secId = link.getAttribute("href")?.slice(1);
-        const sec = secId ? document.getElementById(secId) : null;
-        const haystack = `${link.textContent} ${sec ? sec.textContent.slice(0, 700) : ""}`.toLowerCase();
+        const sec = document.getElementById(link.dataset.page);
+        const haystack = `${link.textContent} ${sec ? sec.textContent.slice(0, 800) : ""}`.toLowerCase();
         link.classList.toggle("hidden", q.length > 0 && !haystack.includes(q));
       });
     });
   }
 
-  // ---- 7. Mintlify Cmd+K / Ctrl+K Global Docs Command Search Modal ----
+  // =========================================================================
+  // 8. Mintlify Cmd+K / Ctrl+K Global Multi-Page Command Search Modal
+  // =========================================================================
   const cmdModal = document.getElementById("docs-cmd-modal");
   const cmdInput = document.getElementById("docs-cmd-input");
   const cmdList = document.getElementById("docs-cmd-list");
   const cmdBtn = document.getElementById("btn-docs-cmd");
 
   const searchIndex = [];
-  document.querySelectorAll(".docs-section").forEach((sec) => {
-    const h = sec.querySelector("h1, h2");
-    if (h) {
+  pages.forEach((sec) => {
+    const title = sec.dataset.title || sec.id;
+    const group = sec.dataset.group || "Docs";
+    searchIndex.push({
+      title,
+      sub: `${group} · ${pageHref(sec.id)}`,
+      snippet: `${title} ${group} ${sec.textContent.slice(0, 1200)}`.toLowerCase(),
+      pageId: sec.id,
+      headingId: "",
+    });
+    sec.querySelectorAll("h2").forEach((h2, idx) => {
+      if (!h2.id) {
+        const slug = h2.textContent.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+        h2.id = `${sec.id}-${slug || idx}`;
+      }
       searchIndex.push({
-        title: h.textContent.trim(),
-        sub: `#${sec.id}`,
-        snippet: sec.textContent.slice(0, 900).toLowerCase(),
-        href: `#${sec.id}`,
-      });
-    }
-    sec.querySelectorAll("h3").forEach((subH) => {
-      searchIndex.push({
-        title: `${h ? h.textContent.trim() + " → " : ""}${subH.textContent.trim()}`,
-        sub: `#${sec.id}`,
-        snippet: `${subH.textContent} ${sec.textContent.slice(0, 600)}`.toLowerCase(),
-        href: `#${sec.id}`,
+        title: `${title} → ${h2.textContent.trim()}`,
+        sub: pageHref(sec.id),
+        snippet: `${title} ${h2.textContent} ${sec.textContent.slice(0, 600)}`.toLowerCase(),
+        pageId: sec.id,
+        headingId: h2.id,
       });
     });
   });
   searchIndex.push(
-    { title: "Open Admin Console", sub: "/admin", snippet: "admin dashboard orgs users roles clients audit", href: "/admin" },
-    { title: "Launch Hosted Login Demo", sub: "/login?org_slug=acme", snippet: "login passkey totp pkce demo", href: "/login?org_slug=acme" },
-    { title: "Product Overview Website", sub: "/", snippet: "home landing 3d vault overview", href: "/" }
+    { title: "Open Admin Console", sub: "/admin", snippet: "admin dashboard orgs users roles clients audit", url: "/admin" },
+    { title: "Launch Hosted Login Demo", sub: "/login?org_slug=acme", snippet: "login passkey totp pkce demo", url: "/login?org_slug=acme" },
+    { title: "Product Overview Website", sub: "/", snippet: "home landing 3d vault overview", url: "/" }
   );
 
   let cmdFiltered = [];
@@ -239,11 +415,11 @@
     const q = query.trim().toLowerCase();
     cmdFiltered = q
       ? searchIndex.filter((item) => item.title.toLowerCase().includes(q) || item.snippet.includes(q))
-      : searchIndex.slice(0, 12);
+      : searchIndex.filter((item) => !item.headingId).slice(0, 14);
     cmdIdx = 0;
 
     if (!cmdFiltered.length) {
-      cmdList.innerHTML = `<div style="padding:20px;text-align:center;color:var(--muted);">No matching sections found</div>`;
+      cmdList.innerHTML = `<div style="padding:20px;text-align:center;color:var(--muted);">No matching pages or sections found</div>`;
       return;
     }
 
@@ -268,12 +444,10 @@
     const item = cmdFiltered[idx];
     if (!item) return;
     closeCmd();
-    if (item.href.startsWith("#")) {
-      const target = document.getElementById(item.href.slice(1));
-      if (target) target.scrollIntoView({ behavior: "smooth" });
-      history.replaceState(null, "", item.href);
+    if (item.url) {
+      window.location.href = item.url;
     } else {
-      window.location.href = item.href;
+      activatePage(item.pageId, { pushState: true, scrollTop: true, headingId: item.headingId });
     }
   }
 
@@ -330,20 +504,9 @@
     }
   });
 
-  // ---- 8. Scroll-Spy for Sidebar & Right TOC ----
-  const sections = Array.from(document.querySelectorAll(".docs-section"));
-  const tocLinks = Array.from(document.querySelectorAll(".docs-toc a"));
-
-  const observer = new IntersectionObserver(
-    (entries) => {
-      const visible = entries.filter((e) => e.isIntersecting);
-      if (!visible.length) return;
-      const activeId = visible[0].target.id;
-      navLinks.forEach((l) => l.classList.toggle("active", l.getAttribute("href") === `#${activeId}`));
-      tocLinks.forEach((l) => l.classList.toggle("active", l.getAttribute("href") === `#${activeId}`));
-    },
-    { rootMargin: "-90px 0px -65% 0px", threshold: 0.05 }
-  );
-
-  sections.forEach((s) => observer.observe(s));
+  // =========================================================================
+  // 9. Boot Initial Page from URL Path (/docs or /docs/<slug>)
+  // =========================================================================
+  const initialSlug = slugFromUrl();
+  activatePage(initialSlug, { pushState: Boolean(window.location.hash), scrollTop: false });
 })();

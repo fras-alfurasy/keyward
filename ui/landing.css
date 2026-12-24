@@ -923,16 +923,72 @@ table.compare tr:last-child td { border-bottom: none; }
 .step-body p { margin: 0 !important; font-size: 13.5px; color: var(--muted) !important; }
 
 .docs-section {
-  padding-top: 32px;
-  margin-top: 32px;
+  display: none;
+}
+.docs-section.active {
+  display: block;
+  animation: pageFade 0.16s ease-out;
+}
+@keyframes pageFade {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.docs-page-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.docs-breadcrumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.docs-breadcrumb .sep { color: var(--subtle); }
+.docs-breadcrumb .crumb-cat { color: #60a5fa; font-weight: 600; }
+.docs-breadcrumb .crumb-page { color: var(--text); font-weight: 600; }
+.read-time-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.docs-lead {
+  font-size: 16.5px !important;
+  color: var(--muted) !important;
+  margin: 0 0 22px !important;
+  line-height: 1.65;
+}
+
+.docs-content h1 { font-size: 34px; letter-spacing: -0.032em; margin: 0 0 12px; line-height: 1.15; }
+.docs-content h2 {
+  font-size: 21px;
+  letter-spacing: -0.02em;
+  margin: 30px 0 12px;
+  padding-top: 22px;
   border-top: 1px solid var(--border);
   scroll-margin-top: 84px;
 }
-.docs-section:first-child { padding-top: 0; margin-top: 0; border-top: none; }
-
-.docs-content h1 { font-size: 34px; letter-spacing: -0.032em; margin: 0 0 12px; line-height: 1.15; }
-.docs-content h2 { font-size: 22px; letter-spacing: -0.022em; margin: 0 0 12px; }
-.docs-content h3 { font-size: 16px; margin: 22px 0 8px; color: var(--text); }
+.docs-content h2:first-of-type { margin-top: 22px; }
+.docs-content h3 { font-size: 16px; margin: 20px 0 8px; color: var(--text); scroll-margin-top: 84px; }
+.docs-toc a.toc-sub { padding-left: 20px; font-size: 12px; opacity: 0.88; }
+.doc-footer-card.align-right { text-align: right; }
+.doc-footer-card.disabled { visibility: hidden; pointer-events: none; }
 .docs-content p { color: var(--text-2); margin: 0 0 14px; }
 .docs-content ul, .docs-content ol { color: var(--text-2); padding-left: 20px; margin: 0 0 16px; }
 .docs-content li { margin-bottom: 7px; }
