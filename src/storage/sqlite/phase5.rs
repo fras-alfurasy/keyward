@@ -407,6 +407,8 @@ struct OrgPolicyRow {
     lockout_max_attempts: i64,
     lockout_duration_secs: i64,
     require_mfa: i64,
+    allow_self_signup: i64,
+    require_email_verification: i64,
     brand_title: Option<String>,
     brand_logo_url: Option<String>,
     brand_primary_color: Option<String>,
@@ -427,6 +429,8 @@ impl TryFrom<OrgPolicyRow> for OrgPolicy {
             lockout_max_attempts: r.lockout_max_attempts as i32,
             lockout_duration_secs: r.lockout_duration_secs as i32,
             require_mfa: r.require_mfa != 0,
+            allow_self_signup: r.allow_self_signup != 0,
+            require_email_verification: r.require_email_verification != 0,
             brand_title: r.brand_title,
             brand_logo_url: r.brand_logo_url,
             brand_primary_color: r.brand_primary_color,
@@ -441,6 +445,7 @@ impl OrgPolicyRepository for SqliteStorage {
         let row = sqlx::query_as::<_, OrgPolicyRow>(
             "SELECT org_id, min_password_length, require_uppercase, require_lowercase, require_number,
                     require_symbol, lockout_max_attempts, lockout_duration_secs, require_mfa,
+                    allow_self_signup, require_email_verification,
                     brand_title, brand_logo_url, brand_primary_color, updated_at
              FROM org_policies WHERE org_id = ?",
         )
@@ -456,8 +461,9 @@ impl OrgPolicyRepository for SqliteStorage {
             "INSERT INTO org_policies (
                 org_id, min_password_length, require_uppercase, require_lowercase, require_number,
                 require_symbol, lockout_max_attempts, lockout_duration_secs, require_mfa,
+                allow_self_signup, require_email_verification,
                 brand_title, brand_logo_url, brand_primary_color, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(org_id) DO UPDATE SET
                 min_password_length = excluded.min_password_length,
                 require_uppercase = excluded.require_uppercase,
@@ -467,6 +473,8 @@ impl OrgPolicyRepository for SqliteStorage {
                 lockout_max_attempts = excluded.lockout_max_attempts,
                 lockout_duration_secs = excluded.lockout_duration_secs,
                 require_mfa = excluded.require_mfa,
+                allow_self_signup = excluded.allow_self_signup,
+                require_email_verification = excluded.require_email_verification,
                 brand_title = excluded.brand_title,
                 brand_logo_url = excluded.brand_logo_url,
                 brand_primary_color = excluded.brand_primary_color,
@@ -481,6 +489,8 @@ impl OrgPolicyRepository for SqliteStorage {
         .bind(p.lockout_max_attempts as i64)
         .bind(p.lockout_duration_secs as i64)
         .bind(if p.require_mfa { 1_i64 } else { 0_i64 })
+        .bind(if p.allow_self_signup { 1_i64 } else { 0_i64 })
+        .bind(if p.require_email_verification { 1_i64 } else { 0_i64 })
         .bind(&p.brand_title)
         .bind(&p.brand_logo_url)
         .bind(&p.brand_primary_color)

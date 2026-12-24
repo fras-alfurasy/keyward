@@ -25,6 +25,8 @@ sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio",
 argon2 = "0.5"
 base64 = "0.22"
 ed25519-dalek = { version = "2", features = ["rand_core", "pkcs8", "pem"] }
+hex = "0.4"
+hmac = "0.12"
 jsonwebtoken = "9"
 p256 = { version = "0.13", features = ["ecdsa", "pkcs8", "pem"] }
 pkcs8 = { version = "0.10", features = ["pem", "std"] }
@@ -34,6 +36,10 @@ subtle = "2"
 totp-rs = { version = "5", features = ["otpauth", "gen_secret"] }
 webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation"] }
 zeroize = { version = "1", features = ["derive"] }
+
+# Outbound Notifications (SMTP & Signed Webhooks)
+lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport", "builder"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 
 # Config, Serialization & CLI
 anyhow = "1"

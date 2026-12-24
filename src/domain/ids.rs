@@ -75,3 +75,7 @@ define_id!(PermissionId);
 define_id!(GroupId);
 define_id!(OrgDomainId);
 define_id!(PatId);
+define_id!(VerificationTokenId);
+define_id!(WebhookId);
+define_id!(WebhookDeliveryId);
+define_id!(OutboxMessageId);

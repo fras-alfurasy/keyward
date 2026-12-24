@@ -75,6 +75,7 @@
       <div class="docs-group-title">Auth &amp; MFA</div>
       <a class="docs-nav-link" href="/docs/headless-flows" data-page="headless-flows" data-group="Auth & MFA">Headless Flow State Machine</a>
       <a class="docs-nav-link" href="/docs/passkeys-totp" data-page="passkeys-totp" data-group="Auth & MFA">WebAuthn Passkeys &amp; TOTP</a>
+      <a class="docs-nav-link" href="/docs/self-service-webhooks" data-page="self-service-webhooks" data-group="Auth & MFA">Self-Service, Outbox &amp; Webhooks</a>
 
       <div class="docs-group-title">Core Differentiators</div>
       <a class="docs-nav-link" href="/docs/wasm-hooks" data-page="wasm-hooks" data-group="Core Differentiators">Sandboxed Wasmtime Hooks</a>
@@ -919,6 +920,99 @@ keyward config diff --file config/seed-identity.yaml --json</pre>
           </ul>
         </section>
 
+        <!-- ==================== PAGE: SELF-SERVICE, OUTBOX & WEBHOOKS ==================== -->
+        <section id="self-service-webhooks" class="docs-section" data-title="Self-Service, Outbox & Webhooks" data-group="Auth & MFA">
+          <h1>Self-Service Lifecycle, Dev Outbox &amp; Signed Webhooks</h1>
+          <p class="docs-lead">
+            End-to-end user onboarding, password recovery, passwordless Magic Links &amp; 6-digit Email OTPs,
+            organization invitations with automatic role assignment, built-in Dev Outbox, SMTP delivery, and
+            HMAC-SHA256 signed outbound webhooks.
+          </p>
+
+          <h2>1. Self-Service Lifecycle Endpoints</h2>
+          <p>
+            All self-service endpoints are public, rate-limited by IP and account, and enforce per-organization
+            security policies (<code>allow_self_signup</code>, <code>require_email_verification</code>, and password complexity):
+          </p>
+          <ul class="endpoint-list">
+            <li><span class="endpoint-badge ep-post">POST</span><code>/auth/register</code> — Self-register a new user and dispatch an email verification link</li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/auth/verify-email</code> — Atomically consume a single-use verification token and mark <code>email_verified = true</code></li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/auth/password-reset/request</code> — Anti-enumeration reset request (always returns HTTP 200)</li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/auth/password-reset/confirm</code> — Validate new password policy, update Argon2id hash, unlock account, and revoke all active sessions</li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/auth/magic-link/request</code> — Issue a single-use 15-minute magic link AND 6-digit Email OTP</li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/auth/magic-link/verify</code> — Sign in passwordlessly via <code>token</code> OR (<code>email</code> + <code>code</code>), setting the <code>HttpOnly</code> session cookie</li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/auth/invitations/accept</code> — Accept an admin invitation, create the verified user, and auto-assign any invited RBAC role</li>
+          </ul>
+
+          <h2>2. Invitations &amp; Built-In Dev Email Outbox</h2>
+          <p>
+            During local development (<code>KEYWARD_DEV_OUTBOX_ENABLED=true</code> by default), every transactional email
+            is captured in the <code>dev_outbox</code> table and surfaced in <strong>Admin Console &rarr; Webhooks &amp; Outbox</strong>
+            with one-click copy for 6-digit OTPs and verification links — zero SMTP server required! In production, set
+            <code>KEYWARD_SMTP_HOST</code> to send live emails via <code>lettre</code> STARTTLS.
+          </p>
+          <div class="code-group">
+            <div class="code-tabs">
+              <button class="code-tab active" type="button" data-code-tab="invite">Admin Invite</button>
+              <button class="code-tab" type="button" data-code-tab="outbox">Inspect Dev Outbox</button>
+            </div>
+            <div class="code-pane active" data-code-pane="invite">
+<pre><code>curl -X POST http://localhost:8080/api/v1/orgs/$ORG_ID/invitations \
+  -H "Authorization: Bearer dev-admin-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"email":"bob@acme.test","role_id":"'$ROLE_ID'"}'</code></pre>
+            </div>
+            <div class="code-pane" data-code-pane="outbox">
+<pre><code>curl http://localhost:8080/api/v1/orgs/$ORG_ID/outbox \
+  -H "Authorization: Bearer dev-admin-secret"</code></pre>
+            </div>
+          </div>
+
+          <h2>3. HMAC-SHA256 Signed Outbound Webhooks</h2>
+          <p>
+            Register organization webhooks via <code>POST /api/v1/orgs/{org_id}/webhooks</code> (subscribing to
+            <code>*</code> or specific events like <code>user.registered</code>, <code>user.email_verified</code>,
+            <code>user.password_reset</code>, <code>org.invitation_created</code>, <code>org.invitation_accepted</code>).
+            Every delivery includes <code>X-Keyward-Event</code>, <code>X-Keyward-Delivery</code>,
+            <code>X-Keyward-Timestamp</code>, and <code>X-Keyward-Signature: sha256=&lt;hex&gt;</code>.
+          </p>
+
+          <div class="code-group">
+            <div class="code-tabs">
+              <button class="code-tab active" type="button" data-code-tab="wh-node">Node.js</button>
+              <button class="code-tab" type="button" data-code-tab="wh-py">Python</button>
+              <button class="code-tab" type="button" data-code-tab="wh-rust">Rust</button>
+            </div>
+            <div class="code-pane active" data-code-pane="wh-node">
+<pre><code>import crypto from "crypto";
+
+export function verifyKeywardWebhook(rawBody, signatureHeader, secret) {
+  const expected = "sha256=" + crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
+  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signatureHeader));
+}</code></pre>
+            </div>
+            <div class="code-pane" data-code-pane="wh-py">
+<pre><code>import hmac, hashlib
+
+def verify_keyward_webhook(raw_body: bytes, signature_header: str, secret: str) -> bool:
+    expected = "sha256=" + hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature_header)</code></pre>
+            </div>
+            <div class="code-pane" data-code-pane="wh-rust">
+<pre><code>use hmac::{Hmac, Mac};
+use sha2::Sha256;
+use subtle::ConstantTimeEq;
+
+fn verify(secret: &amp;str, body: &amp;[u8], header: &amp;str) -&gt; bool {
+    let mut mac = Hmac::&lt;Sha256&gt;::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(body);
+    let expected = format!("sha256={}", hex::encode(mac.finalize().into_bytes()));
+    expected.as_bytes().ct_eq(header.as_bytes()).into()
+}</code></pre>
+            </div>
+          </div>
+        </section>
+
         <!-- ==================== PAGE 16: OBSERVABILITY & CONFIG ==================== -->
         <section id="observability" class="docs-section" data-title="Observability & Config" data-group="Operations">
           <h1>Observability, Rate Limiting &amp; Configuration</h1>
@@ -953,6 +1047,11 @@ keyward config diff --file config/seed-identity.yaml --json</pre>
                 <tr><td><code>KEYWARD_RATE_LIMIT_IP_PER_MINUTE</code></td><td><code>120</code></td><td>Per-IP limit on auth/token/flow endpoints</td></tr>
                 <tr><td><code>KEYWARD_RATE_LIMIT_ACCOUNT_PER_MINUTE</code></td><td><code>30</code></td><td>Per-account/client limit on auth/token/flow endpoints</td></tr>
                 <tr><td><code>KEYWARD_OTLP_ENDPOINT</code></td><td><em>disabled</em></td><td>OTLP/HTTP metrics collector URL</td></tr>
+                <tr><td><code>KEYWARD_DEV_OUTBOX_ENABLED</code></td><td><code>true</code></td><td>Capture transactional emails in Admin Console Dev Outbox</td></tr>
+                <tr><td><code>KEYWARD_SMTP_HOST</code></td><td><em>disabled</em></td><td>SMTP relay hostname (uses STARTTLS; plaintext on ports 25/1025/2525)</td></tr>
+                <tr><td><code>KEYWARD_SMTP_PORT</code></td><td><code>587</code></td><td>SMTP server port</td></tr>
+                <tr><td><code>KEYWARD_SMTP_USERNAME</code> / <code>PASSWORD</code></td><td><em>none</em></td><td>Optional SMTP relay credentials</td></tr>
+                <tr><td><code>KEYWARD_SMTP_FROM</code></td><td><code>noreply@keyward.local</code></td><td>Transactional email sender address</td></tr>
               </tbody>
             </table>
           </div>

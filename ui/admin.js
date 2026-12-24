@@ -21,6 +21,8 @@
     groupDetails: {}, // { [groupId]: { members: User[], roles: Role[] } }
     orgPolicy: null,
     domains: [],
+    webhooks: [],
+    outbox: [],
     clients: [],
     hooks: [],
     auditItems: [],
@@ -51,6 +53,7 @@
     audit: "Audit Logs",
     hooks: "Wasm Hooks",
     policies: "Policies & Domains",
+    webhooks: "Webhooks & Outbox",
   };
 
   // =========================================================================
@@ -70,6 +73,8 @@
     key: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>`,
     users: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
     terminal: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>`,
+    send: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>`,
+    extLink: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
   };
 
   // =========================================================================
@@ -586,6 +591,8 @@
       state.roles = [];
       state.clients = [];
       state.hooks = [];
+      state.webhooks = [];
+      state.outbox = [];
       state.auditItems = [];
       state.auditTotal = 0;
       state.activeProjectId = "";
@@ -597,7 +604,7 @@
     }
 
     try {
-      const [projects, users, hooks, auditPage, groups, orgPolicy, domains] = await Promise.all([
+      const [projects, users, hooks, auditPage, groups, orgPolicy, domains, webhooks, outbox] = await Promise.all([
         api(`/api/v1/orgs/${state.activeOrgId}/projects`),
         api(`/api/v1/orgs/${state.activeOrgId}/users`),
         api(`/api/v1/orgs/${state.activeOrgId}/hooks`),
@@ -605,6 +612,8 @@
         api(`/api/v1/orgs/${state.activeOrgId}/groups`),
         api(`/api/v1/orgs/${state.activeOrgId}/policy`),
         api(`/api/v1/orgs/${state.activeOrgId}/domains`),
+        api(`/api/v1/orgs/${state.activeOrgId}/webhooks`),
+        api(`/api/v1/orgs/${state.activeOrgId}/outbox?limit=50`),
       ]);
 
       state.projects = Array.isArray(projects) ? projects : [];
@@ -613,6 +622,8 @@
       state.groups = Array.isArray(groups) ? groups : [];
       state.orgPolicy = orgPolicy || null;
       state.domains = Array.isArray(domains) ? domains : [];
+      state.webhooks = Array.isArray(webhooks) ? webhooks : [];
+      state.outbox = Array.isArray(outbox) ? outbox : [];
       state.auditItems = Array.isArray(auditPage?.items) ? auditPage.items : [];
       state.auditTotal = Number(auditPage?.total ?? state.auditItems.length);
 
@@ -771,6 +782,7 @@
     $("count-audit").textContent = state.connected ? String(state.auditTotal) : dash;
     $("count-hooks").textContent = state.connected ? String(state.hooks.length) : dash;
     $("count-domains").textContent = state.connected ? String(state.domains.length) : dash;
+    $("count-webhooks").textContent = state.connected ? String(state.webhooks.length + state.outbox.length) : dash;
   }
 
   // =========================================================================
@@ -924,6 +936,9 @@
         break;
       case "policies":
         renderPoliciesTab();
+        break;
+      case "webhooks":
+        renderWebhooksAndOutboxTab();
         break;
     }
   }
@@ -1411,7 +1426,59 @@
     });
   }
 
+  function openInviteUserDrawer() {
+    if (!state.connected) return openAuthModal();
+    if (!state.activeOrgId) return toast("Select an organization first", "error");
+    openDrawer({
+      title: "Invite User to Organization",
+      bodyHtml: `
+        <form id="drawer-form-invite">
+          <div class="field">
+            <label class="field-label" for="d-inv-email">Recipient Email</label>
+            <input type="email" id="d-inv-email" placeholder="new.teammate@acme.test" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-inv-role">Optional Auto-Assigned Role</label>
+            <select id="d-inv-role">
+              <option value="">No initial role</option>
+              ${state.roles.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join("")}
+            </select>
+          </div>
+          <div id="d-inv-result" class="secret-callout hidden">
+            <div class="secret-callout-head"><span>Invitation Link (also captured in Dev Outbox)</span></div>
+            <pre class="code-box" id="d-inv-url"></pre>
+          </div>
+        </form>
+      `,
+      footHtml: `
+        <button class="btn btn-secondary" type="button" id="d-cancel">Close</button>
+        <button class="btn btn-primary" type="submit" form="drawer-form-invite">Send Invitation</button>
+      `,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        drawer.querySelector("#d-inv-email").focus();
+        drawer.querySelector("#drawer-form-invite").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const roleId = drawer.querySelector("#d-inv-role").value || null;
+          try {
+            const inv = await api(`/api/v1/orgs/${state.activeOrgId}/invitations`, {
+              method: "POST",
+              body: { email: drawer.querySelector("#d-inv-email").value.trim(), role_id: roleId },
+            });
+            drawer.querySelector("#d-inv-url").textContent = inv.accept_url;
+            drawer.querySelector("#d-inv-result").classList.remove("hidden");
+            toast(`Invitation sent to ${inv.email}`, "success");
+            await loadOrgScopeData();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+      },
+    });
+  }
+
   $("btn-new-user").addEventListener("click", openCreateUserDrawer);
+  $("btn-invite-user").addEventListener("click", openInviteUserDrawer);
 
   // =========================================================================
   // TAB: Roles, Permissions & Groups
@@ -2432,6 +2499,8 @@
       $("pol-lockout-max").value = p.lockout_max_attempts ?? 0;
       $("pol-lockout-dur").value = p.lockout_duration_secs ?? 900;
       $("pol-req-mfa").checked = Boolean(p.require_mfa);
+      $("pol-allow-signup").checked = p.allow_self_signup !== false;
+      $("pol-req-email-verify").checked = Boolean(p.require_email_verification);
       $("pol-brand-title").value = p.brand_title || "";
       $("pol-brand-logo").value = p.brand_logo_url || "";
       $("pol-brand-color").value = p.brand_primary_color || "";
@@ -2483,6 +2552,8 @@
           lockout_max_attempts: Number($("pol-lockout-max").value) || 0,
           lockout_duration_secs: Number($("pol-lockout-dur").value) || 900,
           require_mfa: $("pol-req-mfa").checked,
+          allow_self_signup: $("pol-allow-signup").checked,
+          require_email_verification: $("pol-req-email-verify").checked,
           brand_title: $("pol-brand-title").value.trim(),
           brand_logo_url: $("pol-brand-logo").value.trim(),
           brand_primary_color: $("pol-brand-color").value.trim(),
@@ -2536,6 +2607,200 @@
         });
       },
     });
+  });
+
+  // =========================================================================
+  // TAB: Webhooks & Dev Email Outbox (Phase 6)
+  // =========================================================================
+  function renderWebhooksAndOutboxTab() {
+    const whBody = $("webhooks-tbody");
+    $("webhooks-total-badge").textContent = `${state.webhooks.length} webhook${state.webhooks.length === 1 ? "" : "s"}`;
+    if (!state.connected || !state.activeOrgId) {
+      whBody.innerHTML = `<tr><td colspan="5" class="empty-state">Select an organization to manage signed webhooks.</td></tr>`;
+    } else if (!state.webhooks.length) {
+      whBody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>No webhooks configured</strong>Click "+ New Webhook" to stream HMAC-SHA256 signed identity events.</td></tr>`;
+    } else {
+      whBody.innerHTML = state.webhooks
+        .map(
+          (w) => `
+            <tr>
+              <td class="mono" style="font-size:12.5px;">${esc(w.url)}</td>
+              <td>${(w.events || []).map((ev) => `<span class="badge blue" style="margin-right:4px;">${esc(ev)}</span>`).join("")}</td>
+              <td>${w.enabled ? `<span class="badge ok"><span class="dot"></span>Enabled</span>` : `<span class="badge warn">Disabled</span>`}</td>
+              <td class="muted">${esc(fmtDate(w.created_at))}</td>
+              <td>
+                <div class="actions-cell">
+                  <button class="icon-btn ok" type="button" data-action="test-webhook" data-id="${esc(w.id)}" data-tooltip="Send signed test ping">${ICON.send}</button>
+                  <button class="icon-btn" type="button" data-action="inspect-webhook" data-id="${esc(w.id)}" data-tooltip="Inspect delivery logs">${ICON.eye}</button>
+                  <button class="icon-btn" type="button" data-action="copy-text" data-val="${esc(w.id)}" data-tooltip="Copy webhook ID">${ICON.copy}</button>
+                  <button class="icon-btn danger" type="button" data-action="delete-webhook" data-id="${esc(w.id)}" data-tooltip="Delete webhook">${ICON.trash}</button>
+                </div>
+              </td>
+            </tr>
+          `
+        )
+        .join("");
+    }
+
+    const obBody = $("outbox-tbody");
+    $("outbox-total-badge").textContent = `${state.outbox.length} message${state.outbox.length === 1 ? "" : "s"}`;
+    if (!state.connected || !state.activeOrgId) {
+      obBody.innerHTML = `<tr><td colspan="5" class="empty-state">Select an organization to view captured dev emails.</td></tr>`;
+    } else if (!state.outbox.length) {
+      obBody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>Dev Outbox is empty</strong>Sign-up verification links, password resets, magic links, 6-digit OTPs, and invitations appear here automatically.</td></tr>`;
+    } else {
+      obBody.innerHTML = state.outbox
+        .map(
+          (m) => `
+            <tr>
+              <td><strong>${esc(m.to_email)}</strong></td>
+              <td><span class="badge purple">${esc(m.purpose)}</span></td>
+              <td>
+                <div>${esc(m.subject)}</div>
+                ${m.otp_code ? `<span class="badge ok mono" style="margin-top:4px;">OTP: ${esc(m.otp_code)}</span>` : ""}
+              </td>
+              <td class="muted">${esc(fmtDate(m.created_at))}</td>
+              <td>
+                <div class="actions-cell">
+                  <button class="icon-btn" type="button" data-action="inspect-outbox" data-id="${esc(m.id)}" data-tooltip="Inspect full email">${ICON.eye}</button>
+                  ${m.otp_code ? `<button class="icon-btn ok" type="button" data-action="copy-text" data-val="${esc(m.otp_code)}" data-tooltip="Copy 6-digit OTP">${ICON.key}</button>` : ""}
+                  ${m.action_url ? `<button class="icon-btn" type="button" data-action="copy-text" data-val="${esc(m.action_url)}" data-tooltip="Copy action link">${ICON.copy}</button><a class="icon-btn ok" href="${esc(m.action_url)}" target="_blank" rel="noopener" data-tooltip="Open link in new tab">${ICON.extLink}</a>` : ""}
+                </div>
+              </td>
+            </tr>
+          `
+        )
+        .join("");
+    }
+  }
+
+  function openCreateWebhookDrawer() {
+    if (!state.connected) return openAuthModal();
+    if (!state.activeOrgId) return toast("Select an organization first", "error");
+    openDrawer({
+      title: "New Signed Outbound Webhook",
+      bodyHtml: `
+        <form id="drawer-form-webhook">
+          <div class="field">
+            <label class="field-label" for="d-wh-url">Target Endpoint URL (HTTP/HTTPS)</label>
+            <input type="url" id="d-wh-url" placeholder="https://api.example.com/webhooks/keyward" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-wh-events">Subscribed Events (comma-separated, or * for all)</label>
+            <input type="text" id="d-wh-events" value="*" required />
+            <p class="muted" style="font-size:11.5px;margin:5px 0 0;">Examples: <code>*</code>, <code>user.registered</code>, <code>user.email_verified</code>, <code>user.password_reset</code>, <code>org.invitation_created</code></p>
+          </div>
+          <div id="d-wh-secret-wrap" class="secret-callout hidden">
+            <div class="secret-callout-head"><span>One-Time HMAC-SHA256 Signing Secret (copy now)</span></div>
+            <pre class="code-box" id="d-wh-secret-pre"></pre>
+          </div>
+        </form>
+      `,
+      footHtml: `
+        <button class="btn btn-secondary" type="button" id="d-cancel">Close</button>
+        <button class="btn btn-primary" type="submit" form="drawer-form-webhook">Create Webhook</button>
+      `,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        drawer.querySelector("#d-wh-url").focus();
+        drawer.querySelector("#drawer-form-webhook").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const events = drawer
+            .querySelector("#d-wh-events")
+            .value.split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+          try {
+            const res = await api(`/api/v1/orgs/${state.activeOrgId}/webhooks`, {
+              method: "POST",
+              body: { url: drawer.querySelector("#d-wh-url").value.trim(), events, enabled: true },
+            });
+            drawer.querySelector("#d-wh-secret-pre").textContent = res.signing_secret;
+            drawer.querySelector("#d-wh-secret-wrap").classList.remove("hidden");
+            toast("Webhook registered — copy signing secret now!", "success");
+            await loadOrgScopeData();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+      },
+    });
+  }
+
+  async function inspectWebhookDrawer(wh) {
+    let deliveries = [];
+    try {
+      deliveries = await api(`/api/v1/webhooks/${wh.id}/deliveries?limit=25`);
+    } catch {
+      deliveries = [];
+    }
+    openDrawer({
+      title: "Webhook Deliveries",
+      bodyHtml: `
+        <div class="kv-list">
+          <div class="kv-row"><span class="k">Webhook ID</span><span class="v mono">${esc(wh.id)}</span></div>
+          <div class="kv-row"><span class="k">Endpoint</span><span class="v mono">${esc(wh.url)}</span></div>
+          <div class="kv-row"><span class="k">Events</span><span class="v">${esc((wh.events || []).join(", "))}</span></div>
+        </div>
+        <h4 style="margin:12px 0 8px;font-size:13px;">Recent Delivery Attempts (${deliveries.length})</h4>
+        ${
+          deliveries.length
+            ? deliveries
+                .map(
+                  (d) => `
+                  <div style="padding:10px;margin-bottom:8px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border);font-size:12px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                      <strong>${esc(d.event_type)}</strong>
+                      ${d.response_status && d.response_status < 300 ? `<span class="badge ok">HTTP ${d.response_status}</span>` : `<span class="badge danger">${d.response_status ? `HTTP ${d.response_status}` : "Network Error"}</span>`}
+                    </div>
+                    <div class="muted">${esc(fmtDate(d.delivered_at))}${d.error ? ` · ${esc(d.error)}` : ""}</div>
+                  </div>
+                `
+                )
+                .join("")
+            : `<p class="muted">No deliveries recorded yet. Click "Send signed test ping" to verify connectivity.</p>`
+        }
+      `,
+      footHtml: `<button class="btn btn-secondary" type="button" id="d-close">Close</button>`,
+      onMount(drawer) {
+        drawer.querySelector("#d-close").addEventListener("click", closeDrawer);
+      },
+    });
+  }
+
+  function inspectOutboxDrawer(msg) {
+    openDrawer({
+      title: `Email · ${msg.purpose}`,
+      bodyHtml: `
+        <div class="kv-list">
+          <div class="kv-row"><span class="k">To</span><span class="v">${esc(msg.to_email)}</span></div>
+          <div class="kv-row"><span class="k">Subject</span><span class="v">${esc(msg.subject)}</span></div>
+          <div class="kv-row"><span class="k">Sent</span><span class="v">${esc(fmtDate(msg.created_at))}</span></div>
+          ${msg.otp_code ? `<div class="kv-row"><span class="k">6-Digit OTP</span><span class="v mono"><strong>${esc(msg.otp_code)}</strong></span></div>` : ""}
+        </div>
+        ${msg.action_url ? `<div class="field"><label class="field-label">Action Link</label><pre class="code-box" style="white-space:pre-wrap;word-break:break-all;">${esc(msg.action_url)}</pre></div>` : ""}
+        <div class="field"><label class="field-label">Email Body</label><pre class="code-box" style="white-space:pre-wrap;">${esc(msg.body_text)}</pre></div>
+      `,
+      footHtml: `
+        ${msg.action_url ? `<a class="btn btn-primary" href="${esc(msg.action_url)}" target="_blank" rel="noopener">Open Action Link</a>` : ""}
+        <button class="btn btn-secondary" type="button" id="d-close">Close</button>
+      `,
+      onMount(drawer) {
+        drawer.querySelector("#d-close").addEventListener("click", closeDrawer);
+      },
+    });
+  }
+
+  $("btn-new-webhook").addEventListener("click", openCreateWebhookDrawer);
+  $("btn-clear-outbox").addEventListener("click", async () => {
+    if (!state.connected || !state.activeOrgId) return openAuthModal();
+    try {
+      const res = await api(`/api/v1/orgs/${state.activeOrgId}/outbox`, { method: "DELETE" });
+      toast(`Cleared ${res.deleted} dev outbox message(s)`, "success");
+      await loadOrgScopeData();
+    } catch (err) {
+      toast(err.message, "error");
+    }
   });
 
   // =========================================================================
@@ -2800,6 +3065,43 @@
           await loadOrgScopeData();
           break;
         }
+
+        case "test-webhook": {
+          const delivery = await api(`/api/v1/webhooks/${id}/test`, { method: "POST" });
+          if (delivery.response_status && delivery.response_status < 300) {
+            toast(`Test ping succeeded (HTTP ${delivery.response_status})`, "success");
+          } else {
+            toast(`Test ping failed: ${delivery.error || `HTTP ${delivery.response_status}`}`, "error");
+          }
+          break;
+        }
+
+        case "inspect-webhook": {
+          const w = state.webhooks.find((x) => x.id === id);
+          if (w) await inspectWebhookDrawer(w);
+          break;
+        }
+
+        case "delete-webhook": {
+          const w = state.webhooks.find((x) => x.id === id);
+          if (!w) break;
+          const ok = await confirmDialog({
+            title: `Delete webhook?`,
+            message: `Events will no longer be delivered to ${w.url}.`,
+            confirmText: "Delete Webhook",
+          });
+          if (!ok) break;
+          await api(`/api/v1/webhooks/${id}`, { method: "DELETE" });
+          toast("Deleted webhook endpoint", "success");
+          await loadOrgScopeData();
+          break;
+        }
+
+        case "inspect-outbox": {
+          const m = state.outbox.find((x) => x.id === id);
+          if (m) inspectOutboxDrawer(m);
+          break;
+        }
       }
     } catch (err) {
       toast(err.message, "error");
@@ -2818,9 +3120,13 @@
       { label: "Go to OAuth 2.1 Clients", sub: "Navigation", run: () => switchTab("clients") },
       { label: "Go to Immutable Audit Logs", sub: "Navigation", run: () => switchTab("audit") },
       { label: "Go to Sandboxed Wasm Hooks", sub: "Navigation", run: () => switchTab("hooks") },
+      { label: "Go to Policies & Domains", sub: "Navigation", run: () => switchTab("policies") },
+      { label: "Go to Webhooks & Dev Outbox", sub: "Navigation", run: () => switchTab("webhooks") },
       { label: "Create New Organization", sub: "Action", run: () => openCreateOrgDrawer(null) },
       { label: "Create New Project", sub: "Action", run: () => openCreateProjectDrawer(null) },
       { label: "Create New User", sub: "Action", run: () => openCreateUserDrawer() },
+      { label: "Invite User to Organization", sub: "Action", run: () => openInviteUserDrawer() },
+      { label: "Create Signed Webhook", sub: "Action", run: () => openCreateWebhookDrawer() },
       { label: "Create New RBAC Role", sub: "Action", run: () => openCreateRoleDrawer() },
       { label: "Assign Role to User", sub: "Action", run: () => openAssignRoleDrawer() },
       { label: "Register OAuth 2.1 Client", sub: "Action", run: () => openCreateClientDrawer() },

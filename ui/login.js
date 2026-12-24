@@ -8,6 +8,10 @@
   const sections = {
     start: document.getElementById("step-start"),
     password: document.getElementById("step-password"),
+    register: document.getElementById("step-register"),
+    forgot: document.getElementById("step-forgot"),
+    magic: document.getElementById("step-magic"),
+    invite: document.getElementById("step-invite"),
     totp: document.getElementById("step-totp"),
     consent: document.getElementById("step-consent"),
     complete: document.getElementById("step-complete"),
@@ -81,6 +85,10 @@
         ? `email=${encodeURIComponent(emailOrSlug)}`
         : `org_slug=${encodeURIComponent(emailOrSlug)}`;
       const disc = await apiJson(`/auth/discover?${q}`, { method: "GET" });
+      if (disc) {
+        const regLink = document.getElementById("link-create-account");
+        if (regLink) regLink.classList.toggle("hidden", disc.allow_self_signup === false);
+      }
       if (disc && disc.branding) {
         if (disc.branding.brand_title) {
           document.getElementById("brand-title").textContent = disc.branding.brand_title;
@@ -362,6 +370,170 @@
     window.location.assign(`/login?org_slug=${encodeURIComponent(currentOrgSlug)}`);
   });
 
+  // Self-Service Navigation & Forms (Phase 6)
+  document.getElementById("link-create-account").addEventListener("click", (e) => {
+    e.preventDefault();
+    clearAlert();
+    showStep("register");
+  });
+  document.getElementById("link-forgot-pwd").addEventListener("click", (e) => {
+    e.preventDefault();
+    clearAlert();
+    const idVal = document.getElementById("identifier").value.trim();
+    if (idVal.includes("@")) document.getElementById("forgot-email").value = idVal;
+    showStep("forgot");
+  });
+  document.getElementById("btn-open-magic").addEventListener("click", () => {
+    clearAlert();
+    const idVal = document.getElementById("identifier").value.trim();
+    if (idVal.includes("@")) document.getElementById("magic-email").value = idVal;
+    showStep("magic");
+  });
+  ["btn-back-from-register", "btn-back-from-forgot", "btn-back-from-magic", "btn-back-from-invite"].forEach((id) => {
+    document.getElementById(id).addEventListener("click", () => {
+      clearAlert();
+      showStep(flowId ? "password" : "start");
+    });
+  });
+
+  document.getElementById("form-register").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      clearAlert();
+      const out = await apiJson("/auth/register", {
+        method: "POST",
+        body: JSON.stringify({
+          org_slug: currentOrgSlug,
+          email: document.getElementById("reg-email").value.trim(),
+          username: document.getElementById("reg-username").value.trim() || null,
+          display_name: document.getElementById("reg-display").value.trim() || null,
+          password: document.getElementById("reg-password").value,
+        }),
+      });
+      showAlert(
+        out.email_verification_required
+          ? `Account created for ${out.user.email}. Please check your email (or Admin Dev Outbox) to verify your address before signing in.`
+          : `Account created for ${out.user.email}! A verification email was sent — you can sign in now.`,
+        "success"
+      );
+      document.getElementById("identifier").value = out.user.email;
+      showStep(flowId ? "password" : "start");
+    } catch (err) {
+      showAlert(err.message);
+    }
+  });
+
+  document.getElementById("form-forgot-request").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      clearAlert();
+      const res = await apiJson("/auth/password-reset/request", {
+        method: "POST",
+        body: JSON.stringify({
+          org_slug: currentOrgSlug,
+          email: document.getElementById("forgot-email").value.trim(),
+        }),
+      });
+      showAlert(res.message || "Reset link sent.", "info");
+    } catch (err) {
+      showAlert(err.message);
+    }
+  });
+
+  document.getElementById("form-forgot-confirm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      clearAlert();
+      const res = await apiJson("/auth/password-reset/confirm", {
+        method: "POST",
+        body: JSON.stringify({
+          token: document.getElementById("reset-token").value.trim(),
+          new_password: document.getElementById("reset-new-password").value,
+        }),
+      });
+      showAlert(`Password updated (${res.revoked_sessions} prior session(s) revoked). You can sign in now.`, "success");
+      showStep(flowId ? "password" : "start");
+    } catch (err) {
+      showAlert(err.message);
+    }
+  });
+
+  document.getElementById("form-magic-request").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      clearAlert();
+      const res = await apiJson("/auth/magic-link/request", {
+        method: "POST",
+        body: JSON.stringify({
+          org_slug: currentOrgSlug,
+          email: document.getElementById("magic-email").value.trim(),
+        }),
+      });
+      showAlert(res.message || "Magic link & 6-digit code sent.", "info");
+    } catch (err) {
+      showAlert(err.message);
+    }
+  });
+
+  function showDirectLoginComplete(resp, methodLabel) {
+    csrfToken = resp.csrf_token || csrfToken;
+    document.getElementById("complete-message").textContent =
+      `Signed in as ${resp.user ? resp.user.email : "user"} via ${methodLabel}. Your session cookie is active.`;
+    document.getElementById("complete-details").textContent = JSON.stringify(
+      {
+        user: resp.user ? resp.user.email : null,
+        username: resp.user ? resp.user.username : null,
+        completed_factors: [methodLabel],
+        session_id: resp.session_id,
+      },
+      null,
+      2
+    );
+    showStep("complete");
+    refreshTotpStatus();
+    refreshActiveSessions();
+  }
+
+  document.getElementById("form-magic-verify").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      clearAlert();
+      const resp = await apiJson("/auth/magic-link/verify", {
+        method: "POST",
+        body: JSON.stringify({
+          org_slug: currentOrgSlug,
+          email: document.getElementById("magic-email").value.trim(),
+          code: document.getElementById("magic-code").value.trim(),
+        }),
+      });
+      showAlert("Passwordless sign-in succeeded!", "success");
+      showDirectLoginComplete(resp, "magic_link_otp");
+    } catch (err) {
+      showAlert(err.message);
+    }
+  });
+
+  document.getElementById("form-invite-accept").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      clearAlert();
+      const user = await apiJson("/auth/invitations/accept", {
+        method: "POST",
+        body: JSON.stringify({
+          token: document.getElementById("invite-token").value.trim(),
+          username: document.getElementById("invite-username").value.trim() || null,
+          display_name: document.getElementById("invite-display").value.trim() || null,
+          password: document.getElementById("invite-password").value,
+        }),
+      });
+      showAlert(`Welcome ${user.email}! Your invited account is now active — sign in below.`, "success");
+      document.getElementById("identifier").value = user.email;
+      await startFlow(currentOrgSlug);
+    } catch (err) {
+      showAlert(err.message);
+    }
+  });
+
   // Handle OAuth 2.1 callback (?code=...&state=...) when testing PKCE in browser
   async function handleOAuthCallback(code, state) {
     const expectedState = sessionStorage.getItem("kw_pkce_state");
@@ -411,16 +583,60 @@
 
   const callbackCode = qs.get("code");
   const callbackError = qs.get("error");
+  const verifyToken = qs.get("verify_token");
+  const resetToken = qs.get("reset_token");
+  const magicToken = qs.get("magic_token");
+  const inviteToken = qs.get("invite_token");
+  const initialOrg = qs.get("org_slug");
+
   if (callbackError) {
     showAlert(`OAuth error: ${callbackError} (${qs.get("error_description") || ""})`);
     showStep("start");
   } else if (callbackCode) {
     handleOAuthCallback(callbackCode, qs.get("state"));
-  } else {
-    const initialOrg = qs.get("org_slug");
-    if (initialOrg) {
-      document.getElementById("org-slug").value = initialOrg;
-      startFlow(initialOrg);
-    }
+  } else if (verifyToken) {
+    (async () => {
+      try {
+        const user = await apiJson("/auth/verify-email", {
+          method: "POST",
+          body: JSON.stringify({ token: verifyToken }),
+        });
+        showAlert(`Email verified for ${user.email}! You can sign in now.`, "success");
+        if (initialOrg) {
+          document.getElementById("org-slug").value = initialOrg;
+          await startFlow(initialOrg);
+          document.getElementById("identifier").value = user.email;
+        }
+      } catch (err) {
+        showAlert(err.message);
+      }
+    })();
+  } else if (resetToken) {
+    if (initialOrg) applyOrgDiscovery(initialOrg);
+    document.getElementById("reset-token").value = resetToken;
+    showStep("forgot");
+    showAlert("Enter your new password below to complete the reset.", "info");
+  } else if (magicToken) {
+    (async () => {
+      try {
+        if (initialOrg) await applyOrgDiscovery(initialOrg);
+        const resp = await apiJson("/auth/magic-link/verify", {
+          method: "POST",
+          body: JSON.stringify({ token: magicToken }),
+        });
+        showAlert("Signed in via magic link!", "success");
+        showDirectLoginComplete(resp, "magic_link");
+      } catch (err) {
+        showAlert(err.message);
+        showStep("start");
+      }
+    })();
+  } else if (inviteToken) {
+    if (initialOrg) applyOrgDiscovery(initialOrg);
+    document.getElementById("invite-token").value = inviteToken;
+    showStep("invite");
+  } else if (initialOrg) {
+    document.getElementById("org-slug").value = initialOrg;
+    startFlow(initialOrg);
   }
 })();

@@ -20,6 +20,30 @@ pub struct AppConfig {
     pub otlp_endpoint: Option<String>,
     pub tokens: TokenConfig,
     pub rate_limit: RateLimitConfig,
+    pub smtp: SmtpConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SmtpConfig {
+    pub host: Option<String>,
+    pub port: u16,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub from_email: String,
+    pub dev_outbox_enabled: bool,
+}
+
+impl Default for SmtpConfig {
+    fn default() -> Self {
+        Self {
+            host: None,
+            port: 587,
+            username: None,
+            password: None,
+            from_email: "noreply@keyward.local".to_string(),
+            dev_outbox_enabled: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,6 +96,7 @@ impl Default for AppConfig {
             otlp_endpoint: None,
             tokens: TokenConfig::default(),
             rate_limit: RateLimitConfig::default(),
+            smtp: SmtpConfig::default(),
         }
     }
 }
@@ -103,6 +128,17 @@ struct PartialAppConfig {
     otlp_endpoint: Option<String>,
     tokens: Option<PartialTokenConfig>,
     rate_limit: Option<PartialRateLimitConfig>,
+    smtp: Option<PartialSmtpConfig>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PartialSmtpConfig {
+    host: Option<String>,
+    port: Option<u16>,
+    username: Option<String>,
+    password: Option<String>,
+    from_email: Option<String>,
+    dev_outbox_enabled: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -187,6 +223,26 @@ impl AppConfig {
                 self.tokens.session_ttl_secs = v;
             }
         }
+        if let Some(smtp) = partial.smtp {
+            if let Some(v) = smtp.host {
+                self.smtp.host = Some(v);
+            }
+            if let Some(v) = smtp.port {
+                self.smtp.port = v;
+            }
+            if let Some(v) = smtp.username {
+                self.smtp.username = Some(v);
+            }
+            if let Some(v) = smtp.password {
+                self.smtp.password = Some(v);
+            }
+            if let Some(v) = smtp.from_email {
+                self.smtp.from_email = v;
+            }
+            if let Some(v) = smtp.dev_outbox_enabled {
+                self.smtp.dev_outbox_enabled = v;
+            }
+        }
     }
 
     fn apply_env(&mut self) -> Result<()> {
@@ -249,6 +305,35 @@ impl AppConfig {
         }
         if let Ok(v) = std::env::var("KEYWARD_SESSION_TTL_SECS") {
             self.tokens.session_ttl_secs = v.parse()?;
+        }
+        if let Ok(v) = std::env::var("KEYWARD_SMTP_HOST") {
+            if !v.trim().is_empty() {
+                self.smtp.host = Some(v);
+            }
+        }
+        if let Ok(v) = std::env::var("KEYWARD_SMTP_PORT") {
+            self.smtp.port = v.parse()?;
+        }
+        if let Ok(v) = std::env::var("KEYWARD_SMTP_USERNAME") {
+            if !v.trim().is_empty() {
+                self.smtp.username = Some(v);
+            }
+        }
+        if let Ok(v) = std::env::var("KEYWARD_SMTP_PASSWORD") {
+            if !v.trim().is_empty() {
+                self.smtp.password = Some(v);
+            }
+        }
+        if let Ok(v) = std::env::var("KEYWARD_SMTP_FROM") {
+            if !v.trim().is_empty() {
+                self.smtp.from_email = v;
+            }
+        }
+        if let Ok(v) = std::env::var("KEYWARD_DEV_OUTBOX_ENABLED") {
+            self.smtp.dev_outbox_enabled = matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            );
         }
         Ok(())
     }

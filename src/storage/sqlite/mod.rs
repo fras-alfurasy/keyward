@@ -29,6 +29,7 @@ use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool};
 use std::str::FromStr;
 
 mod phase5;
+mod phase6;
 
 static SQLITE_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations/sqlite");
 

@@ -47,6 +47,10 @@ pub struct OrgPolicySpec {
     #[serde(default)]
     pub require_mfa: Option<bool>,
     #[serde(default)]
+    pub allow_self_signup: Option<bool>,
+    #[serde(default)]
+    pub require_email_verification: Option<bool>,
+    #[serde(default)]
     pub brand_title: Option<String>,
     #[serde(default)]
     pub brand_logo_url: Option<String>,

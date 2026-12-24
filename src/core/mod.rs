@@ -4,6 +4,8 @@ pub mod crypto;
 pub mod flow;
 pub mod gitops;
 pub mod keys;
+pub mod lifecycle;
+pub mod notifier;
 pub mod oidc;
 pub mod passkey;
 pub mod rate_limit;
@@ -17,6 +19,8 @@ use crate::core::auth::AuthService;
 use crate::core::flow::FlowService;
 use crate::core::gitops::GitOpsService;
 use crate::core::keys::KeyManager;
+use crate::core::lifecycle::LifecycleService;
+use crate::core::notifier::NotifierService;
 use crate::core::oidc::OidcService;
 use crate::core::passkey::PasskeyService;
 use crate::core::rate_limit::RateLimiter;
@@ -42,6 +46,8 @@ pub struct CoreServices {
     pub totp: TotpService,
     pub gitops: GitOpsService,
     pub flows: FlowService,
+    pub notifier: NotifierService,
+    pub lifecycle: LifecycleService,
 }
 
 impl CoreServices {
@@ -87,6 +93,15 @@ impl CoreServices {
             audit.clone(),
         );
 
+        let notifier = NotifierService::new(config.clone(), storage.clone());
+        let lifecycle = LifecycleService::new(
+            config.clone(),
+            storage.clone(),
+            auth.clone(),
+            notifier.clone(),
+            audit.clone(),
+        );
+
         Ok(Self {
             config,
             storage,
@@ -101,6 +116,8 @@ impl CoreServices {
             totp,
             gitops,
             flows,
+            notifier,
+            lifecycle,
         })
     }
 }

@@ -399,6 +399,8 @@ struct OrgPolicyRow {
     lockout_max_attempts: i32,
     lockout_duration_secs: i32,
     require_mfa: bool,
+    allow_self_signup: bool,
+    require_email_verification: bool,
     brand_title: Option<String>,
     brand_logo_url: Option<String>,
     brand_primary_color: Option<String>,
@@ -417,6 +419,8 @@ impl From<OrgPolicyRow> for OrgPolicy {
             lockout_max_attempts: r.lockout_max_attempts,
             lockout_duration_secs: r.lockout_duration_secs,
             require_mfa: r.require_mfa,
+            allow_self_signup: r.allow_self_signup,
+            require_email_verification: r.require_email_verification,
             brand_title: r.brand_title,
             brand_logo_url: r.brand_logo_url,
             brand_primary_color: r.brand_primary_color,
@@ -431,6 +435,7 @@ impl OrgPolicyRepository for PostgresStorage {
         let row = sqlx::query_as::<_, OrgPolicyRow>(
             "SELECT org_id, min_password_length, require_uppercase, require_lowercase, require_number,
                     require_symbol, lockout_max_attempts, lockout_duration_secs, require_mfa,
+                    allow_self_signup, require_email_verification,
                     brand_title, brand_logo_url, brand_primary_color, updated_at
              FROM org_policies WHERE org_id = $1",
         )
@@ -446,8 +451,9 @@ impl OrgPolicyRepository for PostgresStorage {
             "INSERT INTO org_policies (
                 org_id, min_password_length, require_uppercase, require_lowercase, require_number,
                 require_symbol, lockout_max_attempts, lockout_duration_secs, require_mfa,
+                allow_self_signup, require_email_verification,
                 brand_title, brand_logo_url, brand_primary_color, updated_at
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
              ON CONFLICT (org_id) DO UPDATE SET
                 min_password_length = EXCLUDED.min_password_length,
                 require_uppercase = EXCLUDED.require_uppercase,
@@ -457,6 +463,8 @@ impl OrgPolicyRepository for PostgresStorage {
                 lockout_max_attempts = EXCLUDED.lockout_max_attempts,
                 lockout_duration_secs = EXCLUDED.lockout_duration_secs,
                 require_mfa = EXCLUDED.require_mfa,
+                allow_self_signup = EXCLUDED.allow_self_signup,
+                require_email_verification = EXCLUDED.require_email_verification,
                 brand_title = EXCLUDED.brand_title,
                 brand_logo_url = EXCLUDED.brand_logo_url,
                 brand_primary_color = EXCLUDED.brand_primary_color,
@@ -471,6 +479,8 @@ impl OrgPolicyRepository for PostgresStorage {
         .bind(p.lockout_max_attempts)
         .bind(p.lockout_duration_secs)
         .bind(p.require_mfa)
+        .bind(p.allow_self_signup)
+        .bind(p.require_email_verification)
         .bind(&p.brand_title)
         .bind(&p.brand_logo_url)
         .bind(&p.brand_primary_color)

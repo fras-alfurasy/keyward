@@ -645,6 +645,8 @@ pub struct UpsertOrgPolicyRequest {
     pub lockout_max_attempts: Option<i32>,
     pub lockout_duration_secs: Option<i32>,
     pub require_mfa: Option<bool>,
+    pub allow_self_signup: Option<bool>,
+    pub require_email_verification: Option<bool>,
     pub brand_title: Option<String>,
     pub brand_logo_url: Option<String>,
     pub brand_primary_color: Option<String>,
@@ -698,6 +700,12 @@ pub async fn upsert_org_policy(
     if let Some(v) = req.require_mfa {
         policy.require_mfa = v;
     }
+    if let Some(v) = req.allow_self_signup {
+        policy.allow_self_signup = v;
+    }
+    if let Some(v) = req.require_email_verification {
+        policy.require_email_verification = v;
+    }
     if let Some(v) = req.brand_title {
         let t = v.trim().to_string();
         policy.brand_title = (!t.is_empty()).then_some(t);
@@ -725,6 +733,8 @@ pub async fn upsert_org_policy(
                     "min_password_length": policy.min_password_length,
                     "lockout_max_attempts": policy.lockout_max_attempts,
                     "require_mfa": policy.require_mfa,
+                    "allow_self_signup": policy.allow_self_signup,
+                    "require_email_verification": policy.require_email_verification,
                 }),
             )
             .with_request_context(meta.ip_address, meta.user_agent),

@@ -31,7 +31,7 @@
       <!-- Step 1: Password / Passkey -->
       <section id="step-password" class="hidden">
         <h1>Authenticate</h1>
-        <p class="muted">Sign in with your password or passkey.</p>
+        <p class="muted">Sign in with your password, passkey, or passwordless email link.</p>
         <form id="form-password">
           <label for="identifier">Email or Username</label>
           <input id="identifier" name="identifier" autocomplete="username" required />
@@ -40,6 +40,85 @@
           <button type="submit" class="full">Sign in</button>
         </form>
         <button id="btn-passkey" type="button" class="secondary full">Sign in with Passkey</button>
+        <button id="btn-open-magic" type="button" class="secondary full" style="margin-top:8px;">Sign in with Magic Link / 6-Digit OTP</button>
+        <div style="display:flex;justify-content:space-between;margin-top:12px;font-size:12.5px;">
+          <a href="#" id="link-forgot-pwd" class="muted">Forgot password?</a>
+          <a href="#" id="link-create-account" class="muted">Create account &rarr;</a>
+        </div>
+      </section>
+
+      <!-- Self-Service: Register Account -->
+      <section id="step-register" class="hidden">
+        <h1>Create an account</h1>
+        <p class="muted">Register a new identity in this organization. A verification link will be sent to your email.</p>
+        <form id="form-register">
+          <label for="reg-email">Work Email</label>
+          <input id="reg-email" type="email" placeholder="you@acme.test" required />
+          <label for="reg-username">Username (optional)</label>
+          <input id="reg-username" type="text" placeholder="jane.doe" />
+          <label for="reg-display">Display Name (optional)</label>
+          <input id="reg-display" type="text" placeholder="Jane Doe" />
+          <label for="reg-password">Password</label>
+          <input id="reg-password" type="password" minlength="8" autocomplete="new-password" required />
+          <button type="submit" class="full">Create Account</button>
+        </form>
+        <button id="btn-back-from-register" type="button" class="secondary full" style="margin-top:8px;">&larr; Back to Sign in</button>
+      </section>
+
+      <!-- Self-Service: Forgot / Reset Password -->
+      <section id="step-forgot" class="hidden">
+        <h1>Reset password</h1>
+        <p class="muted">Request a single-use password reset token or confirm a reset token you received.</p>
+        <form id="form-forgot-request">
+          <label for="forgot-email">Email Address</label>
+          <input id="forgot-email" type="email" placeholder="alice@acme.test" required />
+          <button type="submit" class="full">Send Reset Link</button>
+        </form>
+        <hr style="border:0; border-top:1px solid var(--border); margin:16px 0;" />
+        <form id="form-forgot-confirm">
+          <label for="reset-token">Reset Token</label>
+          <input id="reset-token" type="text" placeholder="Paste token from email or Dev Outbox" required />
+          <label for="reset-new-password">New Password</label>
+          <input id="reset-new-password" type="password" minlength="8" autocomplete="new-password" required />
+          <button type="submit" class="full">Confirm New Password</button>
+        </form>
+        <button id="btn-back-from-forgot" type="button" class="secondary full" style="margin-top:8px;">&larr; Back to Sign in</button>
+      </section>
+
+      <!-- Self-Service: Passwordless Magic Link / 6-Digit Email OTP -->
+      <section id="step-magic" class="hidden">
+        <h1>Passwordless Sign In</h1>
+        <p class="muted">Receive a one-click magic link and 6-digit one-time code in your inbox (or Admin Dev Outbox).</p>
+        <form id="form-magic-request">
+          <label for="magic-email">Email Address</label>
+          <input id="magic-email" type="email" placeholder="alice@acme.test" required />
+          <button type="submit" class="full">Send Magic Link &amp; OTP</button>
+        </form>
+        <hr style="border:0; border-top:1px solid var(--border); margin:16px 0;" />
+        <form id="form-magic-verify">
+          <label for="magic-code">6-Digit Email Code</label>
+          <input id="magic-code" type="text" inputmode="numeric" maxlength="6" placeholder="123456" required />
+          <button type="submit" class="full">Verify Code &amp; Sign in</button>
+        </form>
+        <button id="btn-back-from-magic" type="button" class="secondary full" style="margin-top:8px;">&larr; Back to Sign in</button>
+      </section>
+
+      <!-- Self-Service: Accept Organization Invitation -->
+      <section id="step-invite" class="hidden">
+        <h1>Accept Invitation</h1>
+        <p class="muted">Complete your profile and choose a password to activate your invited account.</p>
+        <form id="form-invite-accept">
+          <label for="invite-token">Invitation Token</label>
+          <input id="invite-token" type="text" required />
+          <label for="invite-username">Username (optional)</label>
+          <input id="invite-username" type="text" placeholder="bob" />
+          <label for="invite-display">Display Name (optional)</label>
+          <input id="invite-display" type="text" placeholder="Bob Builder" />
+          <label for="invite-password">Set Password</label>
+          <input id="invite-password" type="password" minlength="8" autocomplete="new-password" required />
+          <button type="submit" class="full">Activate Account</button>
+        </form>
+        <button id="btn-back-from-invite" type="button" class="secondary full" style="margin-top:8px;">&larr; Back to Sign in</button>
       </section>
 
       <!-- Step 2: TOTP MFA -->

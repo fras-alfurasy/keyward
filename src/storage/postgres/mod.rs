@@ -30,6 +30,7 @@ use std::str::FromStr;
 use uuid::Uuid;
 
 mod phase5;
+mod phase6;
 
 static POSTGRES_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations/postgres");
 

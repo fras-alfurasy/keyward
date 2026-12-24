@@ -8,9 +8,11 @@ pub mod sqlite;
 use crate::domain::error::DomainError;
 use crate::storage::traits::{
     AuditLogRepository, AuthCodeRepository, AuthFlowRepository, ClientRepository, GroupRepository,
-    HealthRepository, OrgDomainRepository, OrgPolicyRepository, OrgRepository, PasskeyRepository,
-    PatRepository, PermissionRepository, ProjectRepository, RefreshTokenRepository, RoleRepository,
-    SessionRepository, SigningKeyRepository, TotpRepository, UserRepository, WasmHookRepository,
+    HealthRepository, OrgDomainRepository, OrgPolicyRepository, OrgRepository, OutboxRepository,
+    PasskeyRepository, PatRepository, PermissionRepository, ProjectRepository,
+    RefreshTokenRepository, RoleRepository, SessionRepository, SigningKeyRepository,
+    TotpRepository, UserRepository, VerificationTokenRepository, WasmHookRepository,
+    WebhookRepository,
 };
 use anyhow::{bail, Result};
 use std::sync::Arc;
@@ -37,6 +39,9 @@ pub struct Storage {
     pub org_policies: Arc<dyn OrgPolicyRepository>,
     pub org_domains: Arc<dyn OrgDomainRepository>,
     pub pats: Arc<dyn PatRepository>,
+    pub verification_tokens: Arc<dyn VerificationTokenRepository>,
+    pub webhooks: Arc<dyn WebhookRepository>,
+    pub outbox: Arc<dyn OutboxRepository>,
 }
 
 impl Storage {
@@ -84,6 +89,9 @@ impl Storage {
             + OrgPolicyRepository
             + OrgDomainRepository
             + PatRepository
+            + VerificationTokenRepository
+            + WebhookRepository
+            + OutboxRepository
             + 'static,
     {
         Self {
@@ -106,7 +114,10 @@ impl Storage {
             groups: backend.clone(),
             org_policies: backend.clone(),
             org_domains: backend.clone(),
-            pats: backend,
+            pats: backend.clone(),
+            verification_tokens: backend.clone(),
+            webhooks: backend.clone(),
+            outbox: backend,
         }
     }
 }

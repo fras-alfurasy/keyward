@@ -3,8 +3,11 @@ use crate::domain::error::DomainError;
 use crate::domain::hook::{HookType, WasmHook};
 use crate::domain::ids::{
     BackupCodeId, FlowId, GroupId, OAuthClientRecordId, OrgDomainId, OrgId, PasskeyRecordId, PatId,
-    PermissionId, ProjectId, RefreshTokenId, RoleId, SessionId, TokenFamilyId, UserId, WasmHookId,
-    WebAuthnChallengeId,
+    PermissionId, ProjectId, RefreshTokenId, RoleId, SessionId, TokenFamilyId, UserId,
+    VerificationTokenId, WasmHookId, WebAuthnChallengeId, WebhookId,
+};
+use crate::domain::lifecycle::{
+    OutboxMessage, TokenPurpose, VerificationToken, WebhookDelivery, WebhookEndpoint,
 };
 use crate::domain::oauth::{AuthorizationCode, OAuthClient, RefreshToken, SigningKeyRecord};
 use crate::domain::org::{Organization, Project};
@@ -330,4 +333,46 @@ pub trait PatRepository: Send + Sync {
         used_at: DateTime<Utc>,
     ) -> Result<(), DomainError>;
     async fn revoke(&self, id: PatId, revoked_at: DateTime<Utc>) -> Result<bool, DomainError>;
+}
+
+#[async_trait]
+pub trait VerificationTokenRepository: Send + Sync {
+    async fn create(&self, token: &VerificationToken) -> Result<(), DomainError>;
+    async fn get_by_token_hash(
+        &self,
+        token_hash: &str,
+    ) -> Result<Option<VerificationToken>, DomainError>;
+    async fn get_latest_by_email_and_purpose(
+        &self,
+        org_id: OrgId,
+        email: &str,
+        purpose: TokenPurpose,
+    ) -> Result<Option<VerificationToken>, DomainError>;
+    async fn mark_used(
+        &self,
+        id: VerificationTokenId,
+        used_at: DateTime<Utc>,
+    ) -> Result<bool, DomainError>;
+}
+
+#[async_trait]
+pub trait WebhookRepository: Send + Sync {
+    async fn create(&self, webhook: &WebhookEndpoint) -> Result<(), DomainError>;
+    async fn get_by_id(&self, id: WebhookId) -> Result<Option<WebhookEndpoint>, DomainError>;
+    async fn list_by_org(&self, org_id: OrgId) -> Result<Vec<WebhookEndpoint>, DomainError>;
+    async fn list_enabled_by_org(&self, org_id: OrgId) -> Result<Vec<WebhookEndpoint>, DomainError>;
+    async fn delete(&self, id: WebhookId) -> Result<bool, DomainError>;
+    async fn record_delivery(&self, delivery: &WebhookDelivery) -> Result<(), DomainError>;
+    async fn list_deliveries(
+        &self,
+        webhook_id: WebhookId,
+        limit: i64,
+    ) -> Result<Vec<WebhookDelivery>, DomainError>;
+}
+
+#[async_trait]
+pub trait OutboxRepository: Send + Sync {
+    async fn insert(&self, msg: &OutboxMessage) -> Result<(), DomainError>;
+    async fn list_by_org(&self, org_id: OrgId, limit: i64) -> Result<Vec<OutboxMessage>, DomainError>;
+    async fn clear_by_org(&self, org_id: OrgId) -> Result<u64, DomainError>;
 }

@@ -17,6 +17,10 @@ pub struct OrgPolicy {
     pub lockout_duration_secs: i32,
     /// Require MFA (TOTP or Passkey) for users in this organization.
     pub require_mfa: bool,
+    /// Allow public self-registration in this organization.
+    pub allow_self_signup: bool,
+    /// Require verified email before allowing password login.
+    pub require_email_verification: bool,
     pub brand_title: Option<String>,
     pub brand_logo_url: Option<String>,
     pub brand_primary_color: Option<String>,
@@ -42,6 +46,8 @@ impl OrgPolicy {
             lockout_max_attempts: 0,
             lockout_duration_secs: 900,
             require_mfa: false,
+            allow_self_signup: true,
+            require_email_verification: false,
             brand_title: None,
             brand_logo_url: None,
             brand_primary_color: None,

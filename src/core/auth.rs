@@ -48,6 +48,8 @@ pub struct DiscoveredOrg {
     pub org_slug: String,
     pub org_name: String,
     pub require_mfa: bool,
+    pub allow_self_signup: bool,
+    pub require_email_verification: bool,
     pub branding: OrgBranding,
 }
 
@@ -130,6 +132,8 @@ impl AuthService {
             org_slug: org.slug,
             org_name: org.name,
             require_mfa: policy.require_mfa,
+            allow_self_signup: policy.allow_self_signup,
+            require_email_verification: policy.require_email_verification,
             branding: policy.branding(),
         })
     }
@@ -278,6 +282,24 @@ impl AuthService {
         // Successful password verification: reset failed attempts / expired lock
         if user.failed_login_attempts > 0 || user.locked_until.is_some() {
             self.storage.users.set_lockout_state(user.id, 0, None).await?;
+        }
+
+        let policy = self.get_org_policy(user.org_id).await?;
+        if policy.require_email_verification && !user.email_verified {
+            self.audit
+                .record(
+                    AuditLogEntry::new(
+                        Some(user.org_id),
+                        Some(user.id.to_string()),
+                        "auth.login_failed",
+                        json!({ "reason": "email_not_verified", "flow": from_flow }),
+                    )
+                    .with_request_context(ctx.ip_address.clone(), ctx.user_agent.clone()),
+                )
+                .await;
+            return Err(DomainError::AccessDenied(
+                "email verification is required before signing in".to_string(),
+            ));
         }
 
         Ok(user)

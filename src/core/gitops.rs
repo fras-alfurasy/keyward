@@ -717,6 +717,12 @@ impl GitOpsService {
                 if let Some(v) = ps.require_mfa {
                     policy.require_mfa = v;
                 }
+                if let Some(v) = ps.allow_self_signup {
+                    policy.allow_self_signup = v;
+                }
+                if let Some(v) = ps.require_email_verification {
+                    policy.require_email_verification = v;
+                }
                 if ps.brand_title.is_some() {
                     policy.brand_title = ps.brand_title.clone();
                 }

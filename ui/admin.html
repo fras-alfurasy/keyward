@@ -110,6 +110,14 @@
         <span class="nav-count" id="count-domains">—</span>
       </button>
 
+      <button class="nav-item" type="button" data-tab="webhooks">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 17H2a3 3 0 0 0 3-3V9a7 7 0 0 1 14 0v5a3 3 0 0 0 3 3zm-8.27 4a2 2 0 0 1-3.46 0" />
+        </svg>
+        <span class="nav-label">Webhooks &amp; Outbox</span>
+        <span class="nav-count" id="count-webhooks">—</span>
+      </button>
+
       <div class="rail-footer">
         <a href="/login?org_slug=acme" class="rail-link" target="_blank" rel="noopener">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -521,6 +529,13 @@
               <p>Manage tenant identities, Argon2id credentials, account status, and RBAC role memberships.</p>
             </div>
             <div class="header-actions">
+              <button class="btn btn-secondary" id="btn-invite-user" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
+                  <polyline points="22,6 12,13 2,6" />
+                </svg>
+                Invite User
+              </button>
               <button class="btn btn-primary" id="btn-new-user" type="button">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <line x1="12" y1="5" x2="12" y2="19" />
@@ -860,6 +875,14 @@
                       <input type="checkbox" id="pol-req-mfa" />
                       Enforce MFA (TOTP or Passkey required for sign-in)
                     </label>
+                    <label class="checkbox-pill" style="margin-top:8px;">
+                      <input type="checkbox" id="pol-allow-signup" checked />
+                      Allow public self-registration (/auth/register)
+                    </label>
+                    <label class="checkbox-pill" style="margin-top:8px;">
+                      <input type="checkbox" id="pol-req-email-verify" />
+                      Require verified email before password sign-in
+                    </label>
                   </div>
 
                   <div>
@@ -902,6 +925,67 @@
                     </tr>
                   </thead>
                   <tbody id="domains-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== TAB: WEBHOOKS & DEV OUTBOX ==================== -->
+        <section id="tab-webhooks" class="hidden">
+          <div class="page-header">
+            <div>
+              <h1>Webhooks &amp; Dev Email Outbox</h1>
+              <p>Subscribe external services to HMAC-SHA256 signed lifecycle events and inspect captured local development emails (verification links, magic links, OTPs, and invitations).</p>
+            </div>
+            <div class="header-actions">
+              <a href="/docs/self-service-webhooks" target="_blank" rel="noopener" class="btn btn-secondary">Webhook Guide →</a>
+              <button class="btn btn-secondary" id="btn-clear-outbox" type="button">Clear Dev Outbox</button>
+              <button class="btn btn-primary" id="btn-new-webhook" type="button">+ New Webhook</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Signed Outbound Webhooks</h2>
+              <span class="badge purple" id="webhooks-total-badge">0 webhooks</span>
+            </div>
+            <div class="panel-body flush">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Endpoint URL</th>
+                      <th>Subscribed Events</th>
+                      <th>Status</th>
+                      <th>Created</th>
+                      <th class="align-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="webhooks-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Dev Email Outbox (Local Testing)</h2>
+              <span class="badge blue" id="outbox-total-badge">0 messages</span>
+            </div>
+            <div class="panel-body flush">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Recipient</th>
+                      <th>Purpose</th>
+                      <th>Subject &amp; OTP</th>
+                      <th>Sent</th>
+                      <th class="align-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="outbox-tbody"></tbody>
                 </table>
               </div>
             </div>

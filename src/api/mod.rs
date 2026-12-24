@@ -4,6 +4,7 @@ pub mod enterprise;
 pub mod error;
 pub mod flows;
 pub mod health;
+pub mod lifecycle;
 pub mod middleware;
 pub mod oauth;
 pub mod ui;
@@ -39,8 +40,27 @@ pub fn build_router(core: CoreServices) -> Router {
         .route("/oauth2/revoke", post(oauth::revoke))
         .route("/oauth2/introspect", post(oauth::introspect))
         .route("/oauth2/userinfo", get(oauth::userinfo))
-        // Session authentication, Passkeys (WebAuthn), TOTP MFA, Discovery, Sessions & PATs
+        // Session authentication, Self-Service Lifecycle, Passkeys, TOTP MFA, Discovery, Sessions & PATs
         .route("/auth/discover", get(enterprise::discover_org))
+        .route("/auth/register", post(lifecycle::register))
+        .route("/auth/verify-email", post(lifecycle::verify_email))
+        .route(
+            "/auth/password-reset/request",
+            post(lifecycle::request_password_reset),
+        )
+        .route(
+            "/auth/password-reset/confirm",
+            post(lifecycle::confirm_password_reset),
+        )
+        .route(
+            "/auth/magic-link/request",
+            post(lifecycle::request_magic_link),
+        )
+        .route("/auth/magic-link/verify", post(lifecycle::verify_magic_link))
+        .route(
+            "/auth/invitations/accept",
+            post(lifecycle::accept_invitation),
+        )
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
         .route(
@@ -168,6 +188,31 @@ pub fn build_router(core: CoreServices) -> Router {
         .route(
             "/api/v1/pats/{pat_id}",
             delete(enterprise::admin_revoke_pat),
+        )
+        // Phase 6: Org Invitations, Dev Outbox & HMAC-Signed Webhooks
+        .route(
+            "/api/v1/orgs/{org_id}/invitations",
+            post(lifecycle::create_invitation),
+        )
+        .route(
+            "/api/v1/orgs/{org_id}/outbox",
+            get(lifecycle::list_outbox).delete(lifecycle::clear_outbox),
+        )
+        .route(
+            "/api/v1/orgs/{org_id}/webhooks",
+            post(lifecycle::create_webhook).get(lifecycle::list_webhooks),
+        )
+        .route(
+            "/api/v1/webhooks/{webhook_id}",
+            delete(lifecycle::delete_webhook),
+        )
+        .route(
+            "/api/v1/webhooks/{webhook_id}/deliveries",
+            get(lifecycle::list_webhook_deliveries),
+        )
+        .route(
+            "/api/v1/webhooks/{webhook_id}/test",
+            post(lifecycle::test_webhook),
         )
         // Headless-First Auth Flow State Machine API
         .route("/api/v1/flows/start", post(flows::start_flow))
