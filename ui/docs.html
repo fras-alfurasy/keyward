@@ -8,37 +8,61 @@
   <link rel="stylesheet" href="/assets/landing.css" />
 </head>
 <body>
+  <!-- Scroll Reading Progress Bar -->
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+
+  <!-- Sticky Glass Navbar -->
   <header class="navbar">
     <div class="nav-inner">
       <a href="/" class="brand">
         <img src="/assets/logo.svg" alt="Keyward" class="brand-logo" />
-        <span>Keyward <span style="color:var(--muted); font-weight:500;">Docs</span></span>
+        <span>Keyward</span>
+        <span class="brand-badge">Docs</span>
       </a>
-      <nav class="nav-links">
+      <nav class="nav-links" aria-label="Main navigation">
         <a href="/">Overview</a>
         <a href="/docs" class="active">Documentation</a>
         <a href="/admin">Admin Console</a>
         <a href="/login?org_slug=acme">Login Demo</a>
       </nav>
       <div class="nav-actions">
-        <a href="https://github.com/fras-alfurasy/keyward" target="_blank" rel="noreferrer" class="btn btn-ghost btn-sm">GitHub</a>
-        <a href="/login?org_slug=acme" class="btn btn-primary btn-sm">Live Demo</a>
+        <button class="cmd-trigger" id="btn-docs-cmd" type="button" aria-label="Search documentation">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+          </svg>
+          <span>Search docs…</span>
+          <span class="kbd">⌘K</span>
+        </button>
+
+        <button class="icon-toggle" id="site-theme-toggle" type="button" title="Toggle dark/light theme" aria-label="Toggle theme">
+          <svg id="theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
+            <line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+          </svg>
+          <svg id="theme-moon" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+
+        <a href="/admin" class="btn btn-primary btn-sm">Admin Console</a>
       </div>
     </div>
   </header>
 
   <div class="docs-shell">
-    <!-- Left Sidebar -->
-    <aside class="docs-sidebar">
-      <input id="docs-search" class="docs-search" type="search" placeholder="Filter docs... (press /)" autocomplete="off" />
+    <!-- Left Navigation Sidebar -->
+    <aside class="docs-sidebar" aria-label="Documentation navigation">
+      <input id="docs-search" class="docs-search" type="search" placeholder="Filter sidebar… (press /)" autocomplete="off" />
 
       <div class="docs-group-title">Getting Started</div>
-      <a class="docs-nav-link active" href="#intro">Introduction &amp; Architecture</a>
-      <a class="docs-nav-link" href="#mental-model">How Keyward Works (Step-by-Step)</a>
+      <a class="docs-nav-link active" href="#intro">Introduction &amp; Overview</a>
+      <a class="docs-nav-link" href="#mental-model">How Keyward Works</a>
       <a class="docs-nav-link" href="#quickstart">Quickstart &amp; Seeders</a>
       <a class="docs-nav-link" href="#live-playground">Live API Explorer</a>
 
-      <div class="docs-group-title">Identity &amp; Access (RBAC)</div>
+      <div class="docs-group-title">Identity &amp; RBAC</div>
       <a class="docs-nav-link" href="#rbac-roles">RBAC Roles &amp; Permissions</a>
       <a class="docs-nav-link" href="#app-integration">Verifying JWTs in Your App</a>
 
@@ -58,23 +82,24 @@
 
       <div class="docs-group-title">Operations</div>
       <a class="docs-nav-link" href="#admin-audit">Admin API &amp; Audit Logs</a>
-      <a class="docs-nav-link" href="#observability">Observability, Rate Limits &amp; Config</a>
+      <a class="docs-nav-link" href="#observability">Observability &amp; Config</a>
     </aside>
 
-    <!-- Main Documentation Content -->
+    <!-- Main Documentation Article -->
     <main class="docs-content">
       <article class="docs-article">
 
-        <!-- 1. Introduction -->
+        <!-- 1. Introduction + Quick-Jump Hero Cards -->
         <section id="intro" class="docs-section">
           <span class="eyebrow">Keyward Developer Documentation</span>
           <h1>Build on Keyward</h1>
           <p>
-            <strong>Keyward</strong> is a single-binary, multi-tenant Identity Provider written in Rust
-            (<code>axum</code> + <code>tokio</code> + <code>sqlx</code> + <code>wasmtime</code>). It uses a
-            standard relational schema (SQLite for edge/dev, PostgreSQL for production) for fast reads alongside
-            an append-only, database-trigger-protected <code>audit_logs</code> table.
+            <strong>Keyward</strong> is a high-performance, single-binary, multi-tenant Identity Provider written in Rust
+            (<code>axum</code> + <code>tokio</code> + <code>sqlx</code> + <code>wasmtime</code>). It pairs a fast
+            relational schema (SQLite for edge/dev, PostgreSQL for production HA) with an append-only,
+            database-trigger-protected <code>audit_logs</code> table.
           </p>
+
           <div class="callout emerald">
             <strong>Security Invariants Enforced by Default:</strong> Mandatory PKCE <code>S256</code> on all
             Authorization Code flows, Argon2id secret hashing, constant-time comparisons (<code>subtle</code>),
@@ -82,33 +107,137 @@
             <code>HttpOnly</code> / <code>SameSite=Lax</code> cookies with CSRF validation, and immutable
             <code>audit_logs</code>.
           </div>
-          <h3>Tenant Hierarchy</h3>
-          <p>
-            Every resource is scoped cleanly under <code>Organization &rarr; Project &rarr; Roles / OAuth Clients</code>
-            and <code>Organization &rarr; Users</code>, enabling strict B2B multi-tenant isolation in a single deployment.
-          </p>
+
+          <!-- Mintlify Quick-Jump Cards -->
+          <div class="doc-cards">
+            <a class="doc-card" href="#quickstart">
+              <span class="doc-card-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              </span>
+              <div>
+                <strong>5-Minute Quickstart</strong>
+                <span>Boot with Docker or SQLite, seed demo tenants, and run the 8-step smoke test.</span>
+              </div>
+            </a>
+            <a class="doc-card" href="#rbac-roles">
+              <span class="doc-card-icon green">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+              </span>
+              <div>
+                <strong>RBAC Roles &amp; Permissions</strong>
+                <span>Model coarse roles, fine-grained <code>resource:action</code> grants, and JWT checks.</span>
+              </div>
+            </a>
+            <a class="doc-card" href="#wasm-hooks">
+              <span class="doc-card-icon purple">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+              </span>
+              <div>
+                <strong>Sandboxed Wasmtime Hooks</strong>
+                <span>Enrich JWT claims or block risky logins in &lt;50ms with zero network/FS access.</span>
+              </div>
+            </a>
+            <a class="doc-card" href="#agent-delegation">
+              <span class="doc-card-icon cyan">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/><path d="M10.5 7.5 6.5 16.5M13.5 7.5l4 9"/></svg>
+              </span>
+              <div>
+                <strong>RFC 8693 AI Agent Delegation</strong>
+                <span>Issue scoped agent tokens preserving human <code>sub</code> and nested <code>act</code> chains.</span>
+              </div>
+            </a>
+          </div>
         </section>
 
-        <!-- 1b. How Keyward Works (Mental Model & Walkthrough) -->
+        <!-- 2. How Keyward Works (Visual Mental Model + Stepper) -->
         <section id="mental-model" class="docs-section">
           <h2>How Keyward Works (Step-by-Step Guide)</h2>
           <p>
-            Keyward is a standalone <strong>Identity &amp; Access Control Plane</strong>. Your web apps, APIs, mobile
-            clients, and AI agents delegate login, MFA, session security, and JWT issuance to Keyward, then verify signed
-            tokens statelessly using Keyward's public JWKS endpoint.
+            Keyward is a standalone <strong>Identity &amp; Access Control Plane</strong>. Every resource lives inside a
+            strict B2B multi-tenant hierarchy so you can isolate customers, applications, and permissions cleanly in one binary.
           </p>
 
-          <h3>End-to-End Lifecycle in 5 Steps</h3>
-          <ol>
-            <li><strong>Create an Organization (Tenant):</strong> Represents a customer company or workspace (e.g. <code>acme</code>). Users and audit logs are strictly isolated per organization.</li>
-            <li><strong>Create a Project:</strong> Represents a product or application suite inside the organization (e.g. <code>core-app</code>). Each project owns its own OAuth 2.1 clients and RBAC roles.</li>
-            <li><strong>Define RBAC Roles &amp; OAuth 2.1 Clients:</strong> Create project roles (like <code>admin</code>, <code>developer</code>, or <code>billing:read</code>) and register your frontend/backend apps as OAuth clients.</li>
-            <li><strong>Create Users &amp; Assign Roles:</strong> Add users to the organization (or let them enroll Passkeys / TOTP) and assign one or more project roles to each user.</li>
-            <li><strong>Authenticate &amp; Verify JWTs:</strong> Users sign in via <code>/login?org_slug=acme</code> (or Headless Flows), Keyward issues short-lived EdDSA JWTs containing <code>org_id</code>, <code>scope</code>, and <code>roles</code>, and your backend verifies the signature via <code>/.well-known/jwks.json</code>.</li>
-          </ol>
+          <!-- Visual Multi-Tenant & RBAC SVG Diagram -->
+          <div class="diagram-card">
+            <svg viewBox="0 0 760 190" role="img" aria-label="Keyward Multi-Tenant RBAC Hierarchy Diagram">
+              <defs>
+                <linearGradient id="dBlue" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#3b82f6"/><stop offset="100%" stop-color="#22d3ee"/>
+                </linearGradient>
+                <linearGradient id="dGreen" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#10b981"/><stop offset="100%" stop-color="#34d399"/>
+                </linearGradient>
+              </defs>
 
-          <h3>Key Concepts Compared (Admin Key vs. Scopes vs. Roles vs. Wasm Hooks)</h3>
-          <div class="compare-wrap" style="margin-top: 14px;">
+              <path class="flow-edge" d="M 164 95 C 202 95, 206 46, 244 46" fill="none" />
+              <path class="flow-edge" d="M 164 95 C 202 95, 206 144, 244 144" fill="none" />
+              <path class="flow-edge" d="M 432 46 C 468 46, 472 95, 512 95" fill="none" />
+              <path class="flow-edge" d="M 432 144 C 468 144, 472 95, 512 95" fill="none" />
+
+              <rect x="14" y="56" width="150" height="78" rx="12" fill="var(--bg-elev)" stroke="url(#dBlue)" stroke-width="1.6" />
+              <text x="28" y="80" fill="#60a5fa" font-size="10" font-weight="700" letter-spacing="0.07em">ORGANIZATION</text>
+              <text x="28" y="102" fill="var(--text)" font-size="14" font-weight="700">acme (Tenant)</text>
+              <text x="28" y="121" fill="var(--muted)" font-size="11">Isolated DB + Audit</text>
+
+              <rect x="244" y="12" width="188" height="68" rx="11" fill="var(--bg-elev)" stroke="var(--border-strong)" stroke-width="1.3" />
+              <text x="258" y="34" fill="var(--muted)" font-size="10" font-weight="700" letter-spacing="0.06em">PROJECT BOUNDARY</text>
+              <text x="258" y="54" fill="var(--text)" font-size="13.5" font-weight="700">Roles + OAuth Clients</text>
+              <text x="258" y="70" fill="#60a5fa" font-size="10.5" font-family="ui-monospace,monospace">admin, billing:read</text>
+
+              <rect x="244" y="110" width="188" height="68" rx="11" fill="var(--bg-elev)" stroke="var(--border-strong)" stroke-width="1.3" />
+              <text x="258" y="132" fill="var(--muted)" font-size="10" font-weight="700" letter-spacing="0.06em">ORG IDENTITIES</text>
+              <text x="258" y="152" fill="var(--text)" font-size="13.5" font-weight="700">Users + Passkeys/TOTP</text>
+              <text x="258" y="168" fill="#34d399" font-size="10.5" font-family="ui-monospace,monospace">alice@acme.test</text>
+
+              <rect x="512" y="42" width="234" height="106" rx="12" fill="var(--bg-elev)" stroke="url(#dGreen)" stroke-width="1.6" />
+              <text x="528" y="66" fill="#34d399" font-size="10" font-weight="700" letter-spacing="0.07em">ISSUED EDDSA JWT</text>
+              <text x="528" y="90" fill="var(--text)" font-size="12" font-family="ui-monospace,monospace">"sub": "alice-uuid"</text>
+              <text x="528" y="110" fill="#60a5fa" font-size="12" font-family="ui-monospace,monospace">"roles": ["admin"]</text>
+              <text x="528" y="131" fill="var(--muted)" font-size="11">Verified statelessly via JWKS</text>
+            </svg>
+          </div>
+
+          <h3>End-to-End Lifecycle in 5 Steps</h3>
+          <div class="stepper">
+            <div class="step-item">
+              <span class="step-num">01</span>
+              <div class="step-body">
+                <strong>Create an Organization (Tenant)</strong>
+                <p>Represents a customer company or workspace (e.g. <code>acme</code>). Users, Wasm hooks, and immutable audit logs are strictly scoped to the organization.</p>
+              </div>
+            </div>
+            <div class="step-item">
+              <span class="step-num">02</span>
+              <div class="step-body">
+                <strong>Create a Project</strong>
+                <p>Represents an application suite inside the organization (e.g. <code>core-app</code>). Each project owns its own RBAC roles and OAuth 2.1 clients.</p>
+              </div>
+            </div>
+            <div class="step-item">
+              <span class="step-num">03</span>
+              <div class="step-body">
+                <strong>Define RBAC Roles &amp; Register OAuth 2.1 Clients</strong>
+                <p>Define roles like <code>admin</code> or <code>billing:write</code>, then register your SPA (public PKCE), backend service (confidential M2M), or AI agent client.</p>
+              </div>
+            </div>
+            <div class="step-item">
+              <span class="step-num">04</span>
+              <div class="step-body">
+                <strong>Create Users &amp; Bind Project Roles</strong>
+                <p>Add users to the organization (or enroll Passkeys &amp; TOTP) and assign one or more project roles via the Admin Console, REST API, or GitOps YAML.</p>
+              </div>
+            </div>
+            <div class="step-item">
+              <span class="step-num">05</span>
+              <div class="step-body">
+                <strong>Authenticate &amp; Verify EdDSA JWTs Statelessly</strong>
+                <p>Users sign in via <code>/login?org_slug=acme</code> or Headless Flows. Your API verifies the JWT signature against <code>/.well-known/jwks.json</code> and checks <code>claims.roles</code>.</p>
+              </div>
+            </div>
+          </div>
+
+          <h3>Key Concepts Compared</h3>
+          <div class="compare-wrap">
             <table class="compare">
               <thead>
                 <tr><th>Concept</th><th>Where It Lives</th><th>What It Controls</th></tr>
@@ -117,136 +246,134 @@
                 <tr>
                   <td><strong>Admin API Key</strong></td>
                   <td><code>KEYWARD_ADMIN_API_KEY</code></td>
-                  <td>Control-plane access to <code>/api/v1/*</code> and the <a href="/admin">/admin</a> console (creating orgs, users, roles, clients).</td>
+                  <td>Control-plane access to <code>/api/v1/*</code> and the <a href="/admin">/admin</a> console.</td>
                 </tr>
                 <tr>
                   <td><strong>OAuth Scopes</strong></td>
                   <td><code>OAuth Client &rarr; allowed_scopes</code></td>
-                  <td>What an <em>application or AI agent</em> is allowed to request (e.g. <code>openid</code>, <code>profile</code>, <code>billing:read</code>).</td>
+                  <td>What an <em>app or AI agent</em> may request (e.g. <code>openid</code>, <code>profile</code>, <code>docs:read</code>).</td>
                 </tr>
                 <tr>
                   <td><strong>RBAC Roles</strong></td>
                   <td><code>Project &rarr; Roles</code> + <code>User Roles</code></td>
-                  <td>What a <em>human user</em> is authorized to do inside a project. Emitted automatically into JWT <code>"roles": [...]</code> and <code>/oauth2/userinfo</code>.</td>
+                  <td>What a <em>human user</em> is authorized to do inside a project. Automatically injected into JWT <code>"roles": [...]</code>.</td>
                 </tr>
                 <tr>
                   <td><strong>Wasm Hooks</strong></td>
                   <td><code>Organization &rarr; Wasm Hooks</code></td>
-                  <td>Custom sandboxed policy logic (e.g. expand roles into fine-grained <code>permissions</code>, inject <code>plan_tier</code>, or deny risky logins).</td>
+                  <td>Sandboxed custom policy logic (expand roles into <code>permissions</code>, add <code>plan_tier</code>, or deny logins).</td>
                 </tr>
               </tbody>
             </table>
           </div>
         </section>
 
-        <!-- 2. Quickstart & Seeders -->
+        <!-- 3. Quickstart & Seeders (Multi-Tab Code Group) -->
         <section id="quickstart" class="docs-section">
           <h2>Quickstart &amp; Demo Seeders</h2>
-          <p>Start Keyward locally in seconds using either Docker Compose (PostgreSQL) or the native SQLite binary:</p>
+          <p>Start Keyward locally in seconds with either PostgreSQL (Docker Compose) or the single-binary SQLite edge mode:</p>
 
-          <h3>Option A — PostgreSQL with Docker Compose (Recommended)</h3>
-          <div class="doc-code">
-            <div class="doc-code-head"><span>bash</span><button class="copy-btn">Copy</button></div>
-            <pre><code># 1. Start PostgreSQL 16 + Keyward container
+          <div class="code-group" data-code-group>
+            <div class="code-tabs">
+              <div class="code-tab-list">
+                <div class="code-dots" aria-hidden="true"><span class="d1"></span><span class="d2"></span><span class="d3"></span></div>
+                <button class="code-tab active" data-group-tab="docker" type="button">Docker Compose (PostgreSQL)</button>
+                <button class="code-tab" data-group-tab="sqlite" type="button">Single Binary (SQLite Edge)</button>
+              </div>
+              <button class="copy-btn" data-group-copy type="button">Copy</button>
+            </div>
+            <div class="code-panel" data-group-panel="docker">
+              <pre data-lang="bash"># 1. Start PostgreSQL 16 + Keyward container
 make docker-up
 
 # 2. In another terminal, seed demo org, project, roles, OAuth clients &amp; users
 make seed
 
 # 3. Run the 8-step live end-to-end smoke test
-make smoke</code></pre>
-          </div>
-
-          <h3>Option B — SQLite Edge Mode (Single Binary)</h3>
-          <div class="doc-code">
-            <div class="doc-code-head"><span>bash</span><button class="copy-btn">Copy</button></div>
-            <pre><code># Terminal 1: compile &amp; run optimized release binary
+make smoke</pre>
+            </div>
+            <div class="code-panel hidden" data-group-panel="sqlite">
+              <pre data-lang="bash"># Terminal 1: compile &amp; run optimized release binary with embedded SQLite
 make run-release
 
-# Terminal 2: seed &amp; verify
+# Terminal 2: seed demo tenants &amp; run smoke tests
 make seed
-make smoke</code></pre>
+make smoke</pre>
+            </div>
           </div>
 
           <h3>Seeded Demo Credentials</h3>
-          <ul>
-            <li><strong>Admin Console</strong> (<code>/admin</code>): Bearer token <code>dev-admin-secret</code></li>
-            <li><strong>Login UI</strong> (<code>/login?org_slug=acme</code>): <code>alice@acme.test</code> / <code>Password123!</code> (role <code>admin</code>) or <code>bob@acme.test</code> / <code>Password123!</code> (role <code>developer</code>)</li>
+          <ul class="endpoint-list">
+            <li><strong>Admin Console</strong> (<a href="/admin">/admin</a>): Bearer token <code>dev-admin-secret</code></li>
+            <li><strong>Login Portal</strong> (<a href="/login?org_slug=acme">/login?org_slug=acme</a>): <code>alice@acme.test</code> / <code>Password123!</code> (role <code>admin</code>) or <code>bob@acme.test</code> / <code>Password123!</code> (role <code>developer</code>)</li>
             <li><strong>Public PKCE Client:</strong> <code>acme-web</code> (no secret, mandatory PKCE <code>S256</code>)</li>
             <li><strong>Confidential M2M Client:</strong> <code>acme-m2m</code> / <code>dev-m2m-secret</code></li>
             <li><strong>AI Agent Delegation Client:</strong> <code>acme-ai-agent</code> / <code>dev-agent-secret</code></li>
           </ul>
         </section>
 
-        <!-- 3. Live API Playground -->
+        <!-- 4. Upgraded Live API Explorer -->
         <section id="live-playground" class="docs-section">
           <h2>Live API Explorer</h2>
           <p>
-            Click any endpoint below to query this running Keyward server live and inspect the exact JSON response:
+            Execute real requests directly against this running Keyward server and inspect live HTTP status codes,
+            latency, and JSON payloads:
           </p>
           <div class="playground-box">
-            <div class="playground-controls">
-              <button class="btn btn-primary btn-sm" data-live-get="/readyz">GET /readyz</button>
-              <button class="btn btn-ghost btn-sm" data-live-get="/.well-known/openid-configuration">GET /.well-known/openid-configuration</button>
-              <button class="btn btn-ghost btn-sm" data-live-get="/.well-known/jwks.json">GET /.well-known/jwks.json</button>
-              <button class="btn btn-ghost btn-sm" data-live-get="/healthz">GET /healthz</button>
+            <div class="playground-head">
+              <div class="playground-controls">
+                <button class="code-tab active" data-live-get="/readyz" type="button">GET /readyz</button>
+                <button class="code-tab" data-live-get="/.well-known/openid-configuration" type="button">OIDC Discovery</button>
+                <button class="code-tab" data-live-get="/.well-known/jwks.json" type="button">JWKS Keys</button>
+                <button class="code-tab" data-live-get="/healthz" type="button">GET /healthz</button>
+              </div>
+              <div class="playground-meta">
+                <span class="status-chip" id="pg-status">Ready</span>
+                <span id="pg-latency">— ms</span>
+                <button class="copy-btn" id="pg-copy" type="button">Copy</button>
+              </div>
             </div>
-            <pre id="playground-out" class="playground-out">Click a button above to execute a live request against this Keyward instance.</pre>
+            <pre id="playground-out" class="playground-out">Loading live /readyz telemetry…</pre>
           </div>
         </section>
 
-        <!-- 3b. RBAC Roles & Permissions Deep Dive -->
+        <!-- 5. RBAC Roles & Permissions Deep Dive -->
         <section id="rbac-roles" class="docs-section">
           <h2>RBAC Roles &amp; Permissions Guide</h2>
           <p>
-            If you open <strong>Roles &amp; RBAC</strong> in the <a href="/admin">Admin Console</a>, you will notice
-            that a role has a <strong>Name</strong> and <strong>Description</strong> — with no hard-coded list of app
-            permissions. This is intentional: Keyward is a multi-tenant Identity Provider that serves any number of
-            downstream applications. Your applications own domain permissions, while Keyward authoritatively manages
-            role memberships and cryptographically signs them into every token.
+            In <strong>Roles &amp; RBAC</strong> inside the <a href="/admin">Admin Console</a>, each role has a
+            <strong>Name</strong> and <strong>Description</strong> without a fixed list of hard-coded permissions.
+            Because Keyward serves any number of downstream apps, your applications define what each role unlocks while
+            Keyward authoritatively manages role assignments and cryptographically signs them into every JWT.
           </p>
 
           <div class="callout emerald">
-            <strong>Automatic Token Injection:</strong> Whenever a user completes an OAuth 2.1 login (or refreshes a token)
-            for a client in <code>project_id</code>, Keyward looks up every role assigned to that user in that project
-            and embeds them directly into <code>access_token</code>, <code>id_token</code>, and <code>/oauth2/userinfo</code>
-            under the <code>"roles"</code> claim.
+            <strong>Automatic Token Injection:</strong> Whenever a user completes an OAuth 2.1 login or refresh for a
+            client inside <code>project_id</code>, Keyward automatically embeds every role assigned to that user in that
+            project under the <code>"roles"</code> claim in <code>access_token</code>, <code>id_token</code>, and
+            <code>/oauth2/userinfo</code>.
           </div>
 
-          <h3>Three Ways to Model Permissions in Keyward</h3>
+          <h3>Three Production Authorization Patterns</h3>
           <ol>
-            <li>
-              <strong>Pattern 1 — Coarse-Grained Roles (Recommended for most apps):</strong>
-              Create roles like <code>admin</code>, <code>developer</code>, <code>editor</code>, and <code>viewer</code>.
-              Your backend checks <code>claims.roles.includes("admin")</code>.
-            </li>
-            <li>
-              <strong>Pattern 2 — Fine-Grained <code>resource:action</code> Permission Roles:</strong>
-              Because role names are free-form strings, you can model explicit permissions directly as roles — for example:
-              <code>billing:read</code>, <code>billing:write</code>, <code>invoices:export</code>, <code>users:manage</code>.
-              Assign multiple permission-roles to a user and check them directly in your API middleware.
-            </li>
-            <li>
-              <strong>Pattern 3 — Dynamic Role &rarr; Permission Expansion via Wasmtime Hook:</strong>
-              Assign broad roles like <code>admin</code> or <code>analyst</code> in Keyward, then deploy a
-              <code>pre_token_issue</code> Wasm hook that reads <code>input.roles</code> and injects a computed
-              <code>"permissions": [...]</code> array into the JWT before Keyward signs it.
-            </li>
+            <li><strong>Coarse-Grained Roles:</strong> Create roles like <code>admin</code>, <code>developer</code>, <code>viewer</code> and check <code>claims.roles.includes("admin")</code>.</li>
+            <li><strong>Fine-Grained <code>resource:action</code> Permission Roles:</strong> Name roles directly as permissions (<code>billing:read</code>, <code>billing:write</code>, <code>users:manage</code>) and assign multiple permission-roles per user.</li>
+            <li><strong>Dynamic Role &rarr; Permissions via Wasm Hook:</strong> Assign broad roles in Keyward, then attach a <code>pre_token_issue</code> Wasmtime hook that maps <code>input.roles</code> into a computed <code>"permissions": [...]</code> JWT claim before signing.</li>
           </ol>
 
-          <h3>How to Create &amp; Assign an RBAC Role</h3>
-          <p><strong>Option 1 — Admin Console UI (<a href="/admin">/admin</a>):</strong></p>
-          <ol>
-            <li>Click <strong>Connect Admin Key</strong> (local dev default: <code>dev-admin-secret</code>) and select your Organization in the topbar.</li>
-            <li>Navigate to <strong>Roles &amp; RBAC</strong> in the left sidebar and select your target <strong>Project</strong>.</li>
-            <li>Click <strong>+ New Role</strong>, pick a quick preset (or type a custom role/permission like <code>billing:write</code>), and click <strong>Create Role</strong>.</li>
-            <li>Click <strong>Assign to User</strong> (or go to <strong>Users</strong> and click the shield icon on any user row) to bind the role.</li>
-          </ol>
-
-          <p><strong>Option 2 — Admin REST API:</strong></p>
-          <div class="doc-code">
-            <div class="doc-code-head"><span>bash</span><button class="copy-btn">Copy</button></div>
-            <pre><code># 1. Create a project-scoped role (or resource:action permission)
+          <h3>Create &amp; Assign Roles (UI, REST API, or GitOps)</h3>
+          <div class="code-group" data-code-group>
+            <div class="code-tabs">
+              <div class="code-tab-list">
+                <div class="code-dots" aria-hidden="true"><span class="d1"></span><span class="d2"></span><span class="d3"></span></div>
+                <button class="code-tab active" data-group-tab="rbac-api" type="button">REST API (cURL)</button>
+                <button class="code-tab" data-group-tab="rbac-yaml" type="button">GitOps YAML</button>
+                <button class="code-tab" data-group-tab="rbac-jwt" type="button">Issued JWT Payload</button>
+              </div>
+              <button class="copy-btn" data-group-copy type="button">Copy</button>
+            </div>
+            <div class="code-panel" data-group-panel="rbac-api">
+              <pre data-lang="bash"># 1. Create a project-scoped role or resource:action permission
 ROLE_ID=$(curl -sS -X POST "http://localhost:8080/api/v1/projects/${PROJECT_ID}/roles" \
   -H "Authorization: Bearer dev-admin-secret" \
   -H "Content-Type: application/json" \
@@ -258,13 +385,11 @@ curl -sS -X POST "http://localhost:8080/api/v1/users/${USER_ID}/roles/${ROLE_ID}
 
 # 3. Inspect all roles currently assigned to the user
 curl -sS "http://localhost:8080/api/v1/users/${USER_ID}/roles" \
-  -H "Authorization: Bearer dev-admin-secret"</code></pre>
-          </div>
-
-          <p><strong>Option 3 — Declarative GitOps YAML (<code>config/seed-identity.yaml</code>):</strong></p>
-          <div class="doc-code">
-            <div class="doc-code-head"><span>yaml</span><button class="copy-btn">Copy</button></div>
-            <pre><code>projects:
+  -H "Authorization: Bearer dev-admin-secret"</pre>
+            </div>
+            <div class="code-panel hidden" data-group-panel="rbac-yaml">
+              <pre data-lang="yaml"># Declarative roles inside config/seed-identity.yaml
+projects:
   - slug: core-app
     name: Core Application
     roles:
@@ -273,39 +398,44 @@ curl -sS "http://localhost:8080/api/v1/users/${USER_ID}/roles" \
       - name: billing:read
         description: Read-only billing and invoice access
       - name: billing:write
-        description: Modify subscriptions and payment methods</code></pre>
-          </div>
-
-          <h3>Resulting Decoded JWT Payload</h3>
-          <div class="doc-code">
-            <div class="doc-code-head"><span>json</span><button class="copy-btn">Copy</button></div>
-            <pre><code>{
+        description: Modify subscriptions and payment methods</pre>
+            </div>
+            <div class="code-panel hidden" data-group-panel="rbac-jwt">
+              <pre data-lang="json">{
   "iss": "http://localhost:8080",
-  "sub": "01948a3f-...",
+  "sub": "01948a3f-7e22-7c00-8a11-94c2f90e10ab",
   "aud": "acme-web",
-  "org_id": "01948a10-...",
+  "org_id": "01948a10-4b11-7a12-90f0-112233445566",
   "client_id": "acme-web",
   "scope": "openid profile email",
   "roles": ["admin", "billing:write"],
   "token_use": "access",
   "exp": 1766613000
-}</code></pre>
+}</pre>
+            </div>
           </div>
         </section>
 
-        <!-- 3c. Verifying JWTs & Enforcing RBAC in Your App -->
+        <!-- 6. Verifying JWTs & Enforcing RBAC in Your App -->
         <section id="app-integration" class="docs-section">
           <h2>Verifying Tokens &amp; Enforcing RBAC in Your App</h2>
           <p>
-            Your backend services never need to call Keyward on every request. Fetch the public keys once from
-            <code>/.well-known/jwks.json</code> (cached by <code>kid</code>), verify the <code>EdDSA</code> signature
-            and <code>iss</code>/<code>aud</code>/<code>exp</code> claims, and enforce <code>claims.roles</code> locally.
+            Your backend services verify EdDSA signatures locally against <code>/.well-known/jwks.json</code> (cached
+            by <code>kid</code>) with zero network latency per request:
           </p>
 
-          <h3>Node.js / TypeScript (<code>jose</code>)</h3>
-          <div class="doc-code">
-            <div class="doc-code-head"><span>typescript</span><button class="copy-btn">Copy</button></div>
-            <pre><code>import { createRemoteJWKSet, jwtVerify } from "jose";
+          <div class="code-group" data-code-group>
+            <div class="code-tabs">
+              <div class="code-tab-list">
+                <div class="code-dots" aria-hidden="true"><span class="d1"></span><span class="d2"></span><span class="d3"></span></div>
+                <button class="code-tab active" data-group-tab="sdk-ts" type="button">Node.js / TypeScript (jose)</button>
+                <button class="code-tab" data-group-tab="sdk-py" type="button">Python (PyJWT)</button>
+                <button class="code-tab" data-group-tab="sdk-rs" type="button">Rust (jsonwebtoken)</button>
+              </div>
+              <button class="copy-btn" data-group-copy type="button">Copy</button>
+            </div>
+            <div class="code-panel" data-group-panel="sdk-ts">
+              <pre data-lang="typescript">import { createRemoteJWKSet, jwtVerify } from "jose";
 
 const ISSUER = "http://localhost:8080";
 const JWKS = createRemoteJWKSet(new URL(`${ISSUER}/.well-known/jwks.json`));
@@ -323,14 +453,11 @@ export async function requireRole(authHeader: string | undefined, requiredRole: 
   if (!roles.includes(requiredRole)) {
     throw new Error(`Forbidden: missing required role "${requiredRole}"`);
   }
-  return payload; // contains sub, org_id, scope, roles, and any Wasm custom claims
-}</code></pre>
-          </div>
-
-          <h3>Python (<code>PyJWT</code> + <code>cryptography</code>)</h3>
-          <div class="doc-code">
-            <div class="doc-code-head"><span>python</span><button class="copy-btn">Copy</button></div>
-            <pre><code>import jwt
+  return payload; // contains sub, org_id, scope, roles, and Wasm claims
+}</pre>
+            </div>
+            <div class="code-panel hidden" data-group-panel="sdk-py">
+              <pre data-lang="python">import jwt
 from jwt import PyJWKClient
 
 jwks_client = PyJWKClient("http://localhost:8080/.well-known/jwks.json")
@@ -346,14 +473,28 @@ def verify_and_authorize(token: str, required_role: str) -> dict:
     )
     if required_role not in claims.get("roles", []):
         raise PermissionError(f"Missing required role: {required_role}")
-    return claims</code></pre>
+    return claims</pre>
+            </div>
+            <div class="code-panel hidden" data-group-panel="sdk-rs">
+              <pre data-lang="rust">// Fetch JWKS from /.well-known/jwks.json and match header.kid
+#[derive(serde::Deserialize)]
+struct AccessClaims {
+    sub: String,
+    org_id: String,
+    roles: Vec&lt;String&gt;,
+}
+
+fn require_role(claims: &amp;AccessClaims, required: &amp;str) -&gt; bool {
+    claims.roles.iter().any(|r| r == required)
+}</pre>
+            </div>
           </div>
         </section>
 
-        <!-- 4. OAuth 2.1 & OIDC Endpoints -->
+        <!-- 7. OAuth 2.1 & OIDC Endpoints -->
         <section id="oauth-endpoints" class="docs-section">
           <h2>OAuth 2.1 &amp; OIDC Endpoints</h2>
-          <ul>
+          <ul class="endpoint-list">
             <li><span class="endpoint-badge ep-get">GET</span><code>/.well-known/openid-configuration</code> — OIDC Discovery metadata</li>
             <li><span class="endpoint-badge ep-get">GET</span><code>/.well-known/jwks.json</code> — Active &amp; retired public signing keys (<code>EdDSA</code> / <code>ES256</code>)</li>
             <li><span class="endpoint-badge ep-get">GET</span><span class="endpoint-badge ep-post">POST</span><code>/oauth2/authorize</code> — Authorization Code + mandatory PKCE <code>S256</code></li>
@@ -365,15 +506,18 @@ def verify_and_authorize(token: str, required_role: str) -> dict:
 
           <h3>Client Credentials (M2M)</h3>
           <div class="doc-code">
-            <div class="doc-code-head"><span>bash</span><button class="copy-btn">Copy</button></div>
-            <pre><code>curl -sS -X POST http://localhost:8080/oauth2/token \
+            <div class="doc-code-head">
+              <span class="doc-code-head-left"><span class="code-dots" aria-hidden="true"><span class="d1"></span><span class="d2"></span><span class="d3"></span></span>bash</span>
+              <button class="copy-btn" type="button">Copy</button>
+            </div>
+            <pre data-lang="bash">curl -sS -X POST http://localhost:8080/oauth2/token \
   -u "acme-m2m:dev-m2m-secret" \
   -H "Content-Type: application/x-www-form-urlencoded" \
-  -d "grant_type=client_credentials&amp;scope=billing:read"</code></pre>
+  -d "grant_type=client_credentials&amp;scope=billing:read"</pre>
           </div>
         </section>
 
-        <!-- 5. PKCE Flow -->
+        <!-- 8. PKCE Flow -->
         <section id="pkce-flow" class="docs-section">
           <h2>Authorization Code + Mandatory PKCE (S256)</h2>
           <p>
@@ -382,55 +526,64 @@ def verify_and_authorize(token: str, required_role: str) -> dict:
             PKCE or using <code>plain</code> are rejected with RFC 6749 <code>400 invalid_request</code>.
           </p>
           <div class="doc-code">
-            <div class="doc-code-head"><span>http</span><button class="copy-btn">Copy</button></div>
-            <pre><code>GET /oauth2/authorize?response_type=code
+            <div class="doc-code-head">
+              <span class="doc-code-head-left"><span class="code-dots" aria-hidden="true"><span class="d1"></span><span class="d2"></span><span class="d3"></span></span>http</span>
+              <button class="copy-btn" type="button">Copy</button>
+            </div>
+            <pre data-lang="http">GET /oauth2/authorize?response_type=code
   &amp;client_id=acme-web
   &amp;redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback
   &amp;scope=openid%20profile%20email%20offline_access
   &amp;state=opaque-csrf-state
   &amp;code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
-  &amp;code_challenge_method=S256</code></pre>
+  &amp;code_challenge_method=S256</pre>
           </div>
           <p>Exchange the single-use code with the original <code>code_verifier</code>:</p>
           <div class="doc-code">
-            <div class="doc-code-head"><span>bash</span><button class="copy-btn">Copy</button></div>
-            <pre><code>curl -sS -X POST http://localhost:8080/oauth2/token \
+            <div class="doc-code-head">
+              <span class="doc-code-head-left"><span class="code-dots" aria-hidden="true"><span class="d1"></span><span class="d2"></span><span class="d3"></span></span>bash</span>
+              <button class="copy-btn" type="button">Copy</button>
+            </div>
+            <pre data-lang="bash">curl -sS -X POST http://localhost:8080/oauth2/token \
   -H "Content-Type: application/x-www-form-urlencoded" \
   --data-urlencode "grant_type=authorization_code" \
   --data-urlencode "client_id=acme-web" \
   --data-urlencode "code=${AUTH_CODE}" \
   --data-urlencode "redirect_uri=http://localhost:3000/callback" \
-  --data-urlencode "code_verifier=${CODE_VERIFIER}"</code></pre>
+  --data-urlencode "code_verifier=${CODE_VERIFIER}"</pre>
           </div>
         </section>
 
-        <!-- 6. Refresh Token Rotation -->
+        <!-- 9. Refresh Token Rotation -->
         <section id="refresh-reuse" class="docs-section">
           <h2>Refresh Token Rotation &amp; Reuse Detection</h2>
           <p>
             Access tokens are strictly short-lived (default 10 minutes, bounded 5–15 min). Every refresh token is
             stored as a SHA-256 hash inside a <code>family_id</code>. Presenting a refresh token atomically rotates
-            it to a successor token. If a previously rotated or revoked refresh token is ever re-presented (e.g.,
-            stolen token replay), Keyward immediately revokes the <strong>entire token family</strong> and writes
-            an <code>oauth.refresh_token_reuse_detected</code> event to <code>audit_logs</code>.
+            it to a successor token. If a previously rotated or revoked refresh token is ever re-presented, Keyward
+            immediately revokes the <strong>entire token family</strong> and writes an
+            <code>oauth.refresh_token_reuse_detected</code> event to <code>audit_logs</code>.
           </p>
         </section>
 
-        <!-- 7. Headless Auth Flows -->
+        <!-- 10. Headless Auth Flows -->
         <section id="headless-flows" class="docs-section">
           <h2>Headless Auth Flow State Machine</h2>
           <p>
             Build completely custom login, passkey, TOTP, and OAuth consent UIs in React, Vue, iOS, Android, or
             CLI apps using Keyward's structured JSON state machine:
           </p>
-          <ul>
+          <ul class="endpoint-list">
             <li><span class="endpoint-badge ep-post">POST</span><code>/api/v1/flows/start</code> — Start a flow (standalone or bound to an OAuth PKCE request)</li>
-            <li><span class="endpoint-badge ep-get">GET</span><code>/api/v1/flows/{flow_id}</code> — Inspect current step (<code>password</code>, <code>passkey</code>, <code>totp</code>, <code>consent</code>, <code>complete</code>) and <code>available_actions</code></li>
+            <li><span class="endpoint-badge ep-get">GET</span><code>/api/v1/flows/{flow_id}</code> — Inspect current step (<code>password</code>, <code>passkey</code>, <code>totp</code>, <code>consent</code>, <code>complete</code>)</li>
             <li><span class="endpoint-badge ep-post">POST</span><code>/api/v1/flows/{flow_id}/submit</code> — Submit an action to advance the state machine</li>
           </ul>
           <div class="doc-code">
-            <div class="doc-code-head"><span>bash</span><button class="copy-btn">Copy</button></div>
-            <pre><code># 1. Start flow
+            <div class="doc-code-head">
+              <span class="doc-code-head-left"><span class="code-dots" aria-hidden="true"><span class="d1"></span><span class="d2"></span><span class="d3"></span></span>bash</span>
+              <button class="copy-btn" type="button">Copy</button>
+            </div>
+            <pre data-lang="bash"># 1. Start flow
 curl -sS -X POST http://localhost:8080/api/v1/flows/start \
   -H "Content-Type: application/json" \
   -d '{"org_slug":"acme"}'
@@ -443,29 +596,29 @@ curl -sS -X POST http://localhost:8080/api/v1/flows/${FLOW_ID}/submit \
 # 3. If TOTP is enabled, submit 6-digit TOTP or backup code
 curl -sS -X POST http://localhost:8080/api/v1/flows/${FLOW_ID}/submit \
   -H "Content-Type: application/json" \
-  -d '{"action":"totp","code":"123456"}'</code></pre>
+  -d '{"action":"totp","code":"123456"}'</pre>
           </div>
         </section>
 
-        <!-- 8. Passkeys & TOTP -->
+        <!-- 11. Passkeys & TOTP -->
         <section id="passkeys-totp" class="docs-section">
           <h2>WebAuthn Passkeys &amp; TOTP MFA</h2>
           <h3>Passkeys (FIDO2 / WebAuthn)</h3>
-          <ul>
+          <ul class="endpoint-list">
             <li><span class="endpoint-badge ep-post">POST</span><code>/auth/passkeys/register/start</code> &amp; <code>/register/finish</code> (session + CSRF required)</li>
             <li><span class="endpoint-badge ep-post">POST</span><code>/auth/passkeys/login/start</code> &amp; <code>/login/finish</code> (passwordless login)</li>
             <li><span class="endpoint-badge ep-get">GET</span><code>/auth/passkeys</code> &amp; <span class="endpoint-badge ep-del">DELETE</span><code>/auth/passkeys/{passkey_id}</code></li>
           </ul>
           <h3>RFC 6238 TOTP &amp; Argon2id Backup Codes</h3>
-          <ul>
-            <li><span class="endpoint-badge ep-post">POST</span><code>/auth/mfa/totp/enroll</code> — Returns <code>otpauth://</code> URI, Base32 secret, and 8 single-use recovery codes (stored hashed with Argon2id)</li>
+          <ul class="endpoint-list">
+            <li><span class="endpoint-badge ep-post">POST</span><code>/auth/mfa/totp/enroll</code> — Returns <code>otpauth://</code> URI, Base32 secret, and 8 single-use recovery codes (Argon2id hashed)</li>
             <li><span class="endpoint-badge ep-post">POST</span><code>/auth/mfa/totp/confirm</code> — Verifies initial 6-digit code and enables TOTP</li>
             <li><span class="endpoint-badge ep-post">POST</span><code>/auth/mfa/totp/verify</code> — Verifies either a live TOTP code or a single-use backup code</li>
             <li><span class="endpoint-badge ep-get">GET</span><code>/auth/mfa/totp/status</code> — Checks enrollment state and remaining backup codes</li>
           </ul>
         </section>
 
-        <!-- 9. Sandboxed Wasmtime Hooks -->
+        <!-- 12. Sandboxed Wasmtime Hooks -->
         <section id="wasm-hooks" class="docs-section">
           <h2>Sandboxed Wasmtime Lifecycle Hooks</h2>
           <p>
@@ -473,10 +626,12 @@ curl -sS -X POST http://localhost:8080/api/v1/flows/${FLOW_ID}/submit \
             modules run inside Wasmtime with <strong>zero host imports</strong> (no filesystem, network, or WASI),
             <strong>CPU fuel metering</strong>, <strong>4 MiB memory cap</strong>, and a <strong>50ms epoch timeout</strong>.
           </p>
-          <h3>Build &amp; Upload the Example Claim Hook</h3>
           <div class="doc-code">
-            <div class="doc-code-head"><span>bash</span><button class="copy-btn">Copy</button></div>
-            <pre><code>rustup target add wasm32-unknown-unknown
+            <div class="doc-code-head">
+              <span class="doc-code-head-left"><span class="code-dots" aria-hidden="true"><span class="d1"></span><span class="d2"></span><span class="d3"></span></span>bash</span>
+              <button class="copy-btn" type="button">Copy</button>
+            </div>
+            <pre data-lang="bash">rustup target add wasm32-unknown-unknown
 cd examples/wasm-claim-hook
 cargo build --target wasm32-unknown-unknown --release
 
@@ -490,16 +645,16 @@ curl -sS -X POST "http://localhost:8080/api/v1/orgs/${ORG_ID}/hooks" \
     \"wasm_base64\": \"${WASM_B64}\",
     \"fuel_limit\": 1000000,
     \"timeout_ms\": 50
-  }"</code></pre>
+  }"</pre>
           </div>
-          <p>
-            Reserved JWT security claims (<code>iss</code>, <code>sub</code>, <code>aud</code>, <code>exp</code>,
-            <code>iat</code>, <code>jti</code>, <code>token_use</code>, <code>org_id</code>, <code>client_id</code>,
-            <code>scope</code>, <code>act</code>) are strictly protected and cannot be modified by hooks.
-          </p>
+          <div class="callout violet">
+            <strong>Protected Reserved Claims:</strong> Hooks cannot overwrite security-critical JWT claims
+            (<code>iss</code>, <code>sub</code>, <code>aud</code>, <code>exp</code>, <code>iat</code>, <code>jti</code>,
+            <code>token_use</code>, <code>org_id</code>, <code>client_id</code>, <code>scope</code>, <code>act</code>).
+          </div>
         </section>
 
-        <!-- 10. RFC 8693 AI Agent Delegation -->
+        <!-- 13. RFC 8693 AI Agent Delegation -->
         <section id="agent-delegation" class="docs-section">
           <h2>RFC 8693 AI Agent &amp; Machine Delegation</h2>
           <p>
@@ -510,45 +665,51 @@ curl -sS -X POST "http://localhost:8080/api/v1/orgs/${ORG_ID}/hooks" \
             delegation, and audits every exchange in <code>audit_logs</code> (<code>oauth.token_exchanged</code>).
           </p>
           <div class="doc-code">
-            <div class="doc-code-head"><span>bash</span><button class="copy-btn">Copy</button></div>
-            <pre><code>curl -sS -X POST http://localhost:8080/oauth2/token \
+            <div class="doc-code-head">
+              <span class="doc-code-head-left"><span class="code-dots" aria-hidden="true"><span class="d1"></span><span class="d2"></span><span class="d3"></span></span>bash</span>
+              <button class="copy-btn" type="button">Copy</button>
+            </div>
+            <pre data-lang="bash">curl -sS -X POST http://localhost:8080/oauth2/token \
   -u "acme-ai-agent:dev-agent-secret" \
   -H "Content-Type: application/x-www-form-urlencoded" \
   --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" \
   --data-urlencode "subject_token=${USER_ACCESS_TOKEN}" \
   --data-urlencode "subject_token_type=urn:ietf:params:oauth:token-type:access_token" \
   --data-urlencode "scope=docs:read" \
-  --data-urlencode "audience=docs-api"</code></pre>
+  --data-urlencode "audience=docs-api"</pre>
           </div>
         </section>
 
-        <!-- 11. Declarative GitOps -->
+        <!-- 14. Declarative GitOps -->
         <section id="gitops" class="docs-section">
           <h2>Declarative GitOps CLI (Zero Drift)</h2>
           <p>
-            Manage Organizations, Projects, Roles, and OAuth Clients as code in YAML or TOML:
+            Version-control Organizations, Projects, Roles, and OAuth Clients as code in YAML or TOML:
           </p>
           <div class="doc-code">
-            <div class="doc-code-head"><span>bash</span><button class="copy-btn">Copy</button></div>
-            <pre><code># Preview planned creates/updates without mutating the DB
+            <div class="doc-code-head">
+              <span class="doc-code-head-left"><span class="code-dots" aria-hidden="true"><span class="d1"></span><span class="d2"></span><span class="d3"></span></span>bash</span>
+              <button class="copy-btn" type="button">Copy</button>
+            </div>
+            <pre data-lang="bash"># Preview planned creates/updates without mutating the DB
 keyward config diff --file config/seed-identity.yaml
 
 # Idempotently reconcile DB state &amp; record `config.applied` audit logs
 keyward config apply --file config/seed-identity.yaml
 
 # Machine-readable JSON output for CI/CD pipelines
-keyward config diff --file config/seed-identity.yaml --json</code></pre>
+keyward config diff --file config/seed-identity.yaml --json</pre>
           </div>
         </section>
 
-        <!-- 12. Admin API & Audit Logs -->
+        <!-- 15. Admin API & Audit Logs -->
         <section id="admin-audit" class="docs-section">
           <h2>Protected Admin API &amp; Immutable Audit Logs</h2>
           <p>
             All <code>/api/v1/*</code> management routes require either <code>Authorization: Bearer &lt;KEYWARD_ADMIN_API_KEY&gt;</code>
             or a signed JWT with scope <code>keyward:admin</code>.
           </p>
-          <ul>
+          <ul class="endpoint-list">
             <li><span class="endpoint-badge ep-post">POST</span><span class="endpoint-badge ep-get">GET</span><code>/api/v1/orgs</code> &amp; <code>/api/v1/orgs/{org_id}</code></li>
             <li><span class="endpoint-badge ep-post">POST</span><span class="endpoint-badge ep-get">GET</span><code>/api/v1/orgs/{org_id}/projects</code> &amp; <code>/api/v1/projects/{project_id}</code></li>
             <li><span class="endpoint-badge ep-post">POST</span><span class="endpoint-badge ep-get">GET</span><code>/api/v1/orgs/{org_id}/users</code> &amp; <code>/api/v1/users/{user_id}</code></li>
@@ -560,7 +721,7 @@ keyward config diff --file config/seed-identity.yaml --json</code></pre>
           </ul>
         </section>
 
-        <!-- 13. Observability & Config -->
+        <!-- 16. Observability & Config -->
         <section id="observability" class="docs-section">
           <h2>Observability, Rate Limiting &amp; Configuration</h2>
           <p>
@@ -591,18 +752,30 @@ keyward config diff --file config/seed-identity.yaml --json</code></pre>
           </div>
         </section>
 
+        <!-- Bottom Action Navigation Cards -->
+        <div class="doc-footer-nav">
+          <a class="doc-footer-card" href="/admin">
+            <small>Control Plane</small>
+            <strong>Open Admin Console &rarr;</strong>
+          </a>
+          <a class="doc-footer-card" href="/login?org_slug=acme">
+            <small>Interactive End-User Flow</small>
+            <strong>Launch Hosted Login Demo &rarr;</strong>
+          </a>
+        </div>
+
       </article>
     </main>
 
     <!-- Right On-This-Page TOC -->
-    <aside class="docs-toc">
+    <aside class="docs-toc" aria-label="On this page">
       <div class="docs-toc-title">On This Page</div>
       <a href="#intro">Introduction</a>
       <a href="#mental-model">How Keyward Works</a>
       <a href="#quickstart">Quickstart &amp; Seeders</a>
       <a href="#live-playground">Live API Explorer</a>
       <a href="#rbac-roles">RBAC Roles &amp; Permissions</a>
-      <a href="#app-integration">Verifying JWTs in Your App</a>
+      <a href="#app-integration">Verifying JWTs</a>
       <a href="#oauth-endpoints">OAuth 2.1 Endpoints</a>
       <a href="#pkce-flow">PKCE S256 Flow</a>
       <a href="#refresh-reuse">Refresh Reuse Detection</a>
@@ -613,7 +786,27 @@ keyward config diff --file config/seed-identity.yaml --json</code></pre>
       <a href="#gitops">Declarative GitOps</a>
       <a href="#admin-audit">Admin &amp; Audit Logs</a>
       <a href="#observability">Observability &amp; Config</a>
+
+      <div class="toc-cta-card">
+        <strong>Try It Live</strong>
+        <p>Inspect tenants, roles, and Wasm hooks on this running binary.</p>
+        <a href="/admin" class="btn btn-primary btn-sm" style="width:100%;">Open Admin Console</a>
+      </div>
     </aside>
+  </div>
+
+  <!-- Cmd+K Global Documentation Search Modal -->
+  <div class="modal-backdrop hidden" id="docs-cmd-modal" role="dialog" aria-modal="true" aria-label="Search Documentation">
+    <div class="modal-card">
+      <div class="cmd-input-wrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+        </svg>
+        <input type="text" id="docs-cmd-input" placeholder="Search guides, endpoints, RBAC, Wasm hooks, env vars…" autocomplete="off" />
+        <span class="kbd">ESC</span>
+      </div>
+      <div class="cmd-list" id="docs-cmd-list"></div>
+    </div>
   </div>
 
   <script src="/assets/docs.js" defer></script>

@@ -9,22 +9,35 @@
   <link rel="stylesheet" href="/assets/landing.css" />
 </head>
 <body>
-  <!-- Sticky Navigation -->
+  <!-- Sticky Glass Navigation -->
   <header class="navbar">
     <div class="nav-inner">
       <a href="/" class="brand">
         <img src="/assets/logo.svg" alt="Keyward" class="brand-logo" />
         <span>Keyward</span>
+        <span class="brand-badge">v0.1</span>
       </a>
-      <nav class="nav-links">
+      <nav class="nav-links" aria-label="Main navigation">
         <a href="#features">Capabilities</a>
-        <a href="#architecture">Developer DX</a>
+        <a href="#pipeline">Architecture</a>
+        <a href="#developer-dx">Developer DX</a>
         <a href="#compare">Compare</a>
-        <a href="/docs">Documentation</a>
-        <a href="/admin">Admin Console</a>
+        <a href="/docs">Docs</a>
+        <a href="/admin">Admin</a>
       </nav>
       <div class="nav-actions">
-        <a href="/docs" class="btn btn-ghost btn-sm">Docs</a>
+        <button class="icon-toggle" id="site-theme-toggle" type="button" title="Toggle dark/light theme" aria-label="Toggle theme">
+          <svg id="theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
+            <line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+          </svg>
+          <svg id="theme-moon" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+        <a href="/docs" class="btn btn-ghost btn-sm">Documentation</a>
         <a href="/login?org_slug=acme" class="btn btn-primary btn-sm">Live Login Demo</a>
       </div>
     </div>
@@ -44,15 +57,24 @@
             <span class="gradient-text">native Rust speed.</span>
           </h1>
           <p class="hero-sub">
-            Keyward blends Keycloak's OAuth 2.1 / OIDC rigor with Zitadel's B2B multi-tenancy in a
+            Keyward blends Keycloak's OAuth 2.1 &amp; OIDC rigor with Zitadel's B2B multi-tenancy in a
             single zero-JVM binary — complete with sandboxed Wasmtime hooks, headless login flows,
             and RFC 8693 AI agent delegation.
           </p>
-          <div class="hero-cta">
-            <a href="/docs" class="btn btn-primary">Read the Documentation &rarr;</a>
-            <a href="/login?org_slug=acme" class="btn btn-ghost">Try Interactive Login</a>
-            <a href="/admin" class="btn btn-ghost">Open Admin Console</a>
+
+          <!-- One-Click CLI Quickstart Pill -->
+          <div class="cli-pill">
+            <span class="prompt">$</span>
+            <code id="hero-cli-cmd">make docker-up &amp;&amp; make seed &amp;&amp; make smoke</code>
+            <button class="copy-btn" data-copy-target="hero-cli-cmd" type="button">Copy</button>
           </div>
+
+          <div class="hero-cta">
+            <a href="/docs" class="btn btn-primary">Explore Documentation &rarr;</a>
+            <a href="/admin" class="btn btn-ghost">Open Admin Console</a>
+            <a href="/login?org_slug=acme" class="btn btn-ghost">Try Login Demo</a>
+          </div>
+
           <div class="hero-badges">
             <span>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
@@ -60,11 +82,11 @@
             </span>
             <span>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-              SQLite Edge &amp; PostgreSQL
+              SQLite Edge &amp; PostgreSQL HA
             </span>
             <span>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-              Apache-2.0 Open Source
+              Zero-Import Wasm Sandbox
             </span>
           </div>
         </div>
@@ -83,16 +105,31 @@
       </div>
     </section>
 
-    <!-- Metrics Strip -->
+    <!-- Protocol & Security Standards Strip -->
     <div class="container">
+      <div class="standards-strip">
+        <span class="standards-label">Standards-Compliant by Construction</span>
+        <div class="standards-list">
+          <span class="standard-pill">OAuth 2.1</span>
+          <span class="standard-pill">OIDC Core 1.0</span>
+          <span class="standard-pill">PKCE S256</span>
+          <span class="standard-pill">RFC 8693 Delegation</span>
+          <span class="standard-pill">WebAuthn FIDO2</span>
+          <span class="standard-pill">RFC 6238 TOTP</span>
+          <span class="standard-pill">EdDSA / ES256 JWKS</span>
+          <span class="standard-pill">OpenTelemetry OTLP</span>
+        </div>
+      </div>
+
+      <!-- Metrics Strip -->
       <div class="metrics-strip">
         <div class="metric-card">
           <div class="metric-val">~24 MB</div>
-          <div class="metric-label">Single static binary with embedded Admin &amp; Login UI</div>
+          <div class="metric-label">Single static binary with embedded Admin, Docs &amp; Login UI</div>
         </div>
         <div class="metric-card">
           <div class="metric-val">&lt; 50 ms</div>
-          <div class="metric-label">Cold start &amp; sandboxed Wasmtime hook execution budget</div>
+          <div class="metric-label">Cold start &amp; fuel-metered Wasmtime hook execution budget</div>
         </div>
         <div class="metric-card">
           <div class="metric-val">Dual DB</div>
@@ -216,8 +253,82 @@
       </div>
     </section>
 
+    <!-- Visual Token & Security Architecture Pipeline -->
+    <section id="pipeline" class="section" style="padding-top: 20px;">
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow">Cryptographic Token Pipeline</span>
+          <h2>From authentication to stateless RBAC in under a millisecond.</h2>
+          <p>
+            See how Keyward turns human logins and AI agent exchanges into EdDSA-signed JWTs that your
+            backend services verify locally via JWKS with zero database round-trips.
+          </p>
+        </div>
+
+        <div class="diagram-card">
+          <svg viewBox="0 0 980 215" role="img" aria-label="Keyward Token Issuance and Verification Pipeline">
+            <defs>
+              <linearGradient id="pBlue" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#3b82f6" />
+                <stop offset="100%" stop-color="#22d3ee" />
+              </linearGradient>
+              <linearGradient id="pGreen" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#10b981" />
+                <stop offset="100%" stop-color="#34d399" />
+              </linearGradient>
+              <linearGradient id="pViolet" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#8b5cf6" />
+                <stop offset="100%" stop-color="#60a5fa" />
+              </linearGradient>
+            </defs>
+
+            <!-- Connecting animated edges -->
+            <path class="flow-edge" d="M 196 64 C 238 64, 240 107, 278 107" fill="none" />
+            <path class="flow-edge" d="M 196 154 C 238 154, 240 107, 278 107" fill="none" />
+            <path class="flow-edge" d="M 488 107 L 542 107" fill="none" />
+            <path class="flow-edge" d="M 738 107 L 788 107" fill="none" />
+
+            <!-- Col 1: Human User & AI Agent -->
+            <rect x="16" y="24" width="180" height="76" rx="12" fill="var(--bg-elev)" stroke="var(--border-strong)" stroke-width="1.3" />
+            <text x="32" y="48" fill="var(--muted)" font-size="10" font-weight="700" letter-spacing="0.07em">HUMAN IDENTITY</text>
+            <text x="32" y="69" fill="var(--text)" font-size="14" font-weight="700">Passkey / Password</text>
+            <text x="32" y="86" fill="#60a5fa" font-size="11" font-family="ui-monospace,monospace">+ TOTP · PKCE S256</text>
+
+            <rect x="16" y="116" width="180" height="76" rx="12" fill="var(--bg-elev)" stroke="url(#pViolet)" stroke-width="1.4" />
+            <text x="32" y="140" fill="var(--muted)" font-size="10" font-weight="700" letter-spacing="0.07em">AI AGENT / SERVICE</text>
+            <text x="32" y="161" fill="var(--text)" font-size="14" font-weight="700">RFC 8693 Exchange</text>
+            <text x="32" y="178" fill="#a78bfa" font-size="11" font-family="ui-monospace,monospace">Scope Intersection</text>
+
+            <!-- Col 2: Keyward Rust Core -->
+            <rect x="278" y="34" width="210" height="146" rx="14" fill="var(--bg-elev)" stroke="url(#pBlue)" stroke-width="1.8" />
+            <text x="296" y="59" fill="#60a5fa" font-size="10.5" font-weight="700" letter-spacing="0.08em">KEYWARD RUST ENGINE</text>
+            <text x="296" y="83" fill="var(--text)" font-size="15" font-weight="700">RBAC + Wasmtime</text>
+            <text x="296" y="105" fill="var(--muted)" font-size="11.5">1. Resolve Project Roles</text>
+            <text x="296" y="124" fill="var(--muted)" font-size="11.5">2. Run 50ms Wasm Hooks</text>
+            <text x="296" y="143" fill="var(--muted)" font-size="11.5">3. Append Immutable Audit</text>
+            <text x="296" y="164" fill="#34d399" font-size="11" font-family="ui-monospace,monospace">EdDSA / ES256 Signer</text>
+
+            <!-- Col 3: Signed JWT Artifact -->
+            <rect x="542" y="44" width="196" height="126" rx="12" fill="var(--bg-elev)" stroke="url(#pGreen)" stroke-width="1.5" />
+            <text x="558" y="68" fill="#34d399" font-size="10.5" font-weight="700" letter-spacing="0.08em">SIGNED OIDC JWT</text>
+            <text x="558" y="92" fill="var(--text)" font-size="12" font-family="ui-monospace,monospace">"org_id": "acme"</text>
+            <text x="558" y="112" fill="#60a5fa" font-size="12" font-family="ui-monospace,monospace">"roles": ["admin"]</text>
+            <text x="558" y="132" fill="#a78bfa" font-size="12" font-family="ui-monospace,monospace">"act": { "sub": ... }</text>
+            <text x="558" y="152" fill="var(--muted)" font-size="11" font-family="ui-monospace,monospace">TTL: 10 min · Rotating RT</text>
+
+            <!-- Col 4: Your Apps & APIs -->
+            <rect x="788" y="54" width="176" height="106" rx="12" fill="var(--bg-elev)" stroke="var(--border-strong)" stroke-width="1.3" />
+            <text x="804" y="79" fill="var(--muted)" font-size="10" font-weight="700" letter-spacing="0.07em">YOUR APIS &amp; APPS</text>
+            <text x="804" y="102" fill="var(--text)" font-size="14.5" font-weight="700">Stateless Verify</text>
+            <text x="804" y="123" fill="var(--muted)" font-size="11.5">Verify via JWKS cache</text>
+            <text x="804" y="143" fill="#34d399" font-size="11" font-family="ui-monospace,monospace">Enforce claims.roles</text>
+          </svg>
+        </div>
+      </div>
+    </section>
+
     <!-- Developer DX Interactive Code Showcase -->
-    <section id="architecture" class="section">
+    <section id="developer-dx" class="section" style="padding-top: 20px;">
       <div class="container">
         <div class="section-header">
           <span class="eyebrow">Developer Experience</span>
@@ -230,20 +341,21 @@
         <div class="code-showcase">
           <div class="code-tabs">
             <div class="code-tab-list">
-              <button class="code-tab active" data-panel="gitops">Declarative GitOps</button>
-              <button class="code-tab" data-panel="agent">RFC 8693 AI Delegation</button>
-              <button class="code-tab" data-panel="wasm">Wasmtime Claim Hook</button>
-              <button class="code-tab" data-panel="flow">Headless Auth Flow</button>
+              <div class="code-dots" aria-hidden="true"><span class="d1"></span><span class="d2"></span><span class="d3"></span></div>
+              <button class="code-tab active" data-panel="gitops" type="button">Declarative GitOps</button>
+              <button class="code-tab" data-panel="agent" type="button">RFC 8693 AI Delegation</button>
+              <button class="code-tab" data-panel="wasm" type="button">Wasmtime Claim Hook</button>
+              <button class="code-tab" data-panel="flow" type="button">Headless Auth Flow</button>
             </div>
-            <a href="/docs" class="btn btn-ghost btn-sm">Full API Reference &rarr;</a>
+            <a href="/docs" class="btn btn-ghost btn-sm">Full Documentation &rarr;</a>
           </div>
 
           <div class="code-panel" id="panel-gitops">
-            <div style="display:flex; justify-content:space-between; margin-bottom:10px;">
-              <span class="muted" style="font-family:var(--mono); font-size:12px;">config/seed-identity.yaml &bull; keyward config apply</span>
-              <button class="copy-btn" data-copy-target="code-gitops">Copy</button>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+              <span class="muted mono" style="font-size:12px;">config/seed-identity.yaml &bull; keyward config apply</span>
+              <button class="copy-btn" data-copy-target="code-gitops" type="button">Copy</button>
             </div>
-            <pre id="code-gitops">version: 1
+            <pre id="code-gitops" data-lang="yaml">version: 1
 organizations:
   - slug: acme
     name: Acme Corporation
@@ -253,6 +365,8 @@ organizations:
         roles:
           - name: admin
             description: Organization administrator
+          - name: billing:read
+            description: Read-only access to billing &amp; invoices
         clients:
           - client_id: acme-web
             name: Acme Web App
@@ -263,11 +377,11 @@ organizations:
           </div>
 
           <div class="code-panel hidden" id="panel-agent">
-            <div style="display:flex; justify-content:space-between; margin-bottom:10px;">
-              <span class="muted" style="font-family:var(--mono); font-size:12px;">POST /oauth2/token &bull; RFC 8693 Token Exchange</span>
-              <button class="copy-btn" data-copy-target="code-agent">Copy</button>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+              <span class="muted mono" style="font-size:12px;">POST /oauth2/token &bull; RFC 8693 Token Exchange</span>
+              <button class="copy-btn" data-copy-target="code-agent" type="button">Copy</button>
             </div>
-            <pre id="code-agent">curl -X POST http://localhost:8080/oauth2/token \
+            <pre id="code-agent" data-lang="bash">curl -X POST http://localhost:8080/oauth2/token \
   -u "acme-ai-agent:dev-agent-secret" \
   -H "Content-Type: application/x-www-form-urlencoded" \
   --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" \
@@ -278,17 +392,18 @@ organizations:
 # Issued JWT preserves human `sub` &amp; narrows scope to intersection:
 # {
 #   "sub": "01a289be-...",
+#   "roles": ["admin"],
 #   "scope": "docs:read docs:write",
 #   "act": { "sub": "acme-ai-agent", "scope": "docs:read docs:write" }
 # }</pre>
           </div>
 
           <div class="code-panel hidden" id="panel-wasm">
-            <div style="display:flex; justify-content:space-between; margin-bottom:10px;">
-              <span class="muted" style="font-family:var(--mono); font-size:12px;">examples/wasm-claim-hook/src/lib.rs &bull; Zero-Import Guest ABI</span>
-              <button class="copy-btn" data-copy-target="code-wasm">Copy</button>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+              <span class="muted mono" style="font-size:12px;">examples/wasm-claim-hook/src/lib.rs &bull; Zero-Import Guest ABI</span>
+              <button class="copy-btn" data-copy-target="code-wasm" type="button">Copy</button>
             </div>
-            <pre id="code-wasm">static RESPONSE_JSON: &amp;[u8] =
+            <pre id="code-wasm" data-lang="rust">static RESPONSE_JSON: &amp;[u8] =
     br#"{"allow":true,"add_claims":{"tenant_tier":"enterprise","hook_source":"wasm-claim-hook"}}"#;
 
 #[no_mangle]
@@ -306,11 +421,11 @@ pub extern "C" fn handle(_ptr: i32, _len: i32) -&gt; i64 {
           </div>
 
           <div class="code-panel hidden" id="panel-flow">
-            <div style="display:flex; justify-content:space-between; margin-bottom:10px;">
-              <span class="muted" style="font-family:var(--mono); font-size:12px;">POST /api/v1/flows/start &rarr; submit &bull; Native UI State Machine</span>
-              <button class="copy-btn" data-copy-target="code-flow">Copy</button>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+              <span class="muted mono" style="font-size:12px;">POST /api/v1/flows/start &rarr; submit &bull; Native UI State Machine</span>
+              <button class="copy-btn" data-copy-target="code-flow" type="button">Copy</button>
             </div>
-            <pre id="code-flow">// 1. Start headless flow
+            <pre id="code-flow" data-lang="json">// 1. Start headless flow
 POST /api/v1/flows/start
 { "org_slug": "acme" }
 // =&gt; { "flow_id": "...", "step": "password", "available_actions": ["password", "passkey_start"] }
@@ -325,7 +440,7 @@ POST /api/v1/flows/{flow_id}/submit
     </section>
 
     <!-- Comparison Matrix -->
-    <section id="compare" class="section">
+    <section id="compare" class="section" style="padding-top: 20px;">
       <div class="container">
         <div class="section-header">
           <span class="eyebrow">Why Keyward</span>
@@ -387,14 +502,14 @@ POST /api/v1/flows/{flow_id}/submit
           <div>
             <h2>Explore this live Keyward instance right now.</h2>
             <p>
-              Seed demo tenants with <code>make seed</code>, sign in as <code>alice@acme.test</code> to test
-              PKCE &amp; TOTP MFA, or open the Admin Console to inspect audit logs and upload Wasm hooks.
+              Read the interactive developer documentation, seed demo tenants with <code>make seed</code>,
+              sign in as <code>alice@acme.test</code>, or inspect live topology in the Admin Console.
             </p>
           </div>
           <div style="display:flex; flex-wrap:wrap; gap:10px;">
-            <a href="/docs" class="btn btn-primary">Open Full Documentation</a>
-            <a href="/login?org_slug=acme" class="btn btn-ghost">Launch Login Demo</a>
+            <a href="/docs" class="btn btn-primary">Open Full Documentation &rarr;</a>
             <a href="/admin" class="btn btn-ghost">Admin Console</a>
+            <a href="/login?org_slug=acme" class="btn btn-ghost">Launch Login Demo</a>
           </div>
         </div>
       </div>
@@ -409,6 +524,7 @@ POST /api/v1/flows/{flow_id}/submit
       </div>
       <div class="footer-links">
         <a href="/docs">Documentation</a>
+        <a href="/docs#rbac-roles">RBAC Guide</a>
         <a href="/login?org_slug=acme">Login UI</a>
         <a href="/admin">Admin Console</a>
         <a href="/.well-known/openid-configuration">OIDC Discovery</a>

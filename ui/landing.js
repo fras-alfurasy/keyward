@@ -1,15 +1,39 @@
 (() => {
+  "use strict";
+
+  // ---- 0. Shared Dark / Light Theme Toggle ----
+  function applyTheme(theme) {
+    const isLight = theme === "light";
+    document.documentElement.setAttribute("data-theme", isLight ? "light" : "dark");
+    localStorage.setItem("keyward_site_theme", isLight ? "light" : "dark");
+    const sun = document.getElementById("theme-sun");
+    const moon = document.getElementById("theme-moon");
+    if (sun && moon) {
+      sun.classList.toggle("hidden", isLight);
+      moon.classList.toggle("hidden", !isLight);
+    }
+  }
+  applyTheme(localStorage.getItem("keyward_site_theme") || "dark");
+  const themeBtn = document.getElementById("site-theme-toggle");
+  if (themeBtn) {
+    themeBtn.addEventListener("click", () => {
+      const cur = document.documentElement.getAttribute("data-theme");
+      applyTheme(cur === "light" ? "dark" : "light");
+    });
+  }
+
   // ---- 1. Live Instance Readiness Pill ----
   async function loadLivePill() {
     const pill = document.getElementById("live-status-text");
     if (!pill) return;
     try {
+      const t0 = performance.now();
       const res = await fetch("/readyz");
+      const ms = Math.max(1, Math.round(performance.now() - t0));
       const data = await res.json();
       if (data && data.status === "ready") {
         const kid = (data.signing_key && data.signing_key.active_kid) || "active";
-        const ms = data.database && data.database.latency_ms != null ? `${data.database.latency_ms}ms DB` : "DB ok";
-        pill.textContent = `Live Instance Ready • Key ${kid} • ${ms}`;
+        pill.textContent = `Live Instance Ready • Key ${kid} • ${ms}ms probe`;
       } else {
         pill.textContent = "Keyward v0.1 • Single-Binary Rust Identity Provider";
       }
@@ -19,13 +43,13 @@
   }
   loadLivePill();
 
-  // ---- 2. Interactive 3D Identity Vault & Token Orbit Engine (Vanilla 3D Canvas) ----
+  // ---- 2. Interactive 3D Identity Vault & Token Orbit Engine ----
   const canvas = document.getElementById("vault-3d");
   if (canvas) {
     const ctx = canvas.getContext("2d");
     let width = 0;
     let height = 0;
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     function resize() {
       const rect = canvas.getBoundingClientRect();
@@ -38,7 +62,6 @@
     resize();
     window.addEventListener("resize", resize);
 
-    // Build icosahedron vertices & edges for the 3D cryptographic core
     const phi = (1 + Math.sqrt(5)) / 2;
     const rawVerts = [
       [-1, phi, 0], [1, phi, 0], [-1, -phi, 0], [1, -phi, 0],
@@ -61,7 +84,6 @@
       }
     }
 
-    // Inner cube vertices (representing the sandboxed Wasm core)
     const innerVerts = [];
     for (const sx of [-1, 1]) {
       for (const sy of [-1, 1]) {
@@ -81,7 +103,6 @@
       }
     }
 
-    // Orbiting capability satellites
     const satellites = [
       { label: "OAuth 2.1 PKCE", radius: 1.55, speed: 0.42, phase: 0.0, tiltX: 0.48, tiltZ: 0.25, color: "#60a5fa" },
       { label: "Wasmtime 50ms", radius: 1.72, speed: -0.34, phase: 1.6, tiltX: -0.55, tiltZ: 0.42, color: "#34d399" },
@@ -90,7 +111,6 @@
       { label: "Passkeys + TOTP", radius: 1.82, speed: 0.24, phase: 2.3, tiltX: 0.72, tiltZ: 0.15, color: "#fbbf24" },
     ];
 
-    // Background 3D starfield / audit particles
     const particles = Array.from({ length: 56 }, (_, idx) => {
       const theta = idx * 2.39996;
       const r = 1.9 + (idx % 7) * 0.22;
@@ -115,10 +135,8 @@
     window.addEventListener("pointermove", (e) => {
       const rect = canvas.getBoundingClientRect();
       if (isDragging) {
-        const dx = e.clientX - lastX;
-        const dy = e.clientY - lastY;
-        rotY += dx * 0.008;
-        rotX += dy * 0.008;
+        rotY += (e.clientX - lastX) * 0.008;
+        rotX += (e.clientY - lastY) * 0.008;
         lastX = e.clientX;
         lastY = e.clientY;
       } else if (
@@ -134,13 +152,10 @@
 
     function rotate3D(p, rx, ry, rz = 0) {
       let [x, y, z] = p;
-      // Rotate Y
       const cy = Math.cos(ry), sy = Math.sin(ry);
       [x, z] = [x * cy - z * sy, x * sy + z * cy];
-      // Rotate X
       const cx = Math.cos(rx), sx = Math.sin(rx);
       [y, z] = [y * cx - z * sx, y * sx + z * cx];
-      // Rotate Z
       if (rz !== 0) {
         const cz = Math.cos(rz), sz = Math.sin(rz);
         [x, y] = [x * cz - y * sz, x * sz + y * cz];
@@ -172,7 +187,6 @@
 
       ctx.clearRect(0, 0, width, height);
 
-      // Core ambient glow
       const glow = ctx.createRadialGradient(width / 2, height / 2, 10, width / 2, height / 2, scale * 1.65);
       glow.addColorStop(0, "rgba(59, 130, 246, 0.24)");
       glow.addColorStop(0.5, "rgba(16, 185, 129, 0.08)");
@@ -180,7 +194,6 @@
       ctx.fillStyle = glow;
       ctx.fillRect(0, 0, width, height);
 
-      // Background 3D particles
       for (const pt of particles) {
         const rp = rotate3D([pt.x, pt.y, pt.z], rx * 0.5, ry * 0.4);
         const pr = project(rp, scale);
@@ -191,7 +204,6 @@
         ctx.fill();
       }
 
-      // Orbit rings
       for (const sat of satellites) {
         ctx.beginPath();
         const steps = 64;
@@ -209,9 +221,10 @@
         ctx.stroke();
       }
 
-      // Inner Wasm Sandbox Cube (counter-rotating)
-      const innerProj = innerVerts.map((v) => project(rotate3D(v, -rx * 1.4 + t * 0.6, -ry * 1.5 - t * 0.8), scale));
-      ctx.strokeStyle = "rgba(52, 211, 153, 0.75)";
+      const innerProj = innerVerts.map((v) =>
+        project(rotate3D(v, -rx * 1.4 + t * 0.6, -ry * 1.5 - t * 0.8), scale)
+      );
+      ctx.strokeStyle = "rgba(52, 211, 153, 0.78)";
       ctx.lineWidth = 1.5;
       for (const [a, b] of innerEdges) {
         ctx.beginPath();
@@ -220,7 +233,6 @@
         ctx.stroke();
       }
 
-      // Outer Icosahedron Identity Vault
       const outerProj = verts.map((v) => project(rotate3D(v, rx, ry), scale));
       for (const [a, b] of edges) {
         const depth = (outerProj[a].z + outerProj[b].z) * 0.5;
@@ -233,7 +245,6 @@
         ctx.stroke();
       }
 
-      // Vault vertices
       for (const p of outerProj) {
         const alpha = Math.max(0.25, Math.min(1, (p.z + 1.3) / 2.2));
         ctx.fillStyle = `rgba(147, 197, 253, ${alpha.toFixed(2)})`;
@@ -242,7 +253,6 @@
         ctx.fill();
       }
 
-      // Orbiting satellites (depth-sorted)
       const renderedSats = satellites.map((sat) => {
         const angle = sat.phase + t * sat.speed * 1.8;
         let p = [Math.cos(angle) * sat.radius, 0, Math.sin(angle) * sat.radius];
@@ -254,25 +264,23 @@
 
       for (const { sat, pr } of renderedSats) {
         const alpha = Math.max(0.35, Math.min(1, (pr.z + 2.0) / 3.2));
-        // Glow halo
         ctx.fillStyle = sat.color;
         ctx.globalAlpha = alpha * 0.25;
         ctx.beginPath();
         ctx.arc(pr.x, pr.y, 11 * pr.dist, 0, Math.PI * 2);
         ctx.fill();
-        // Node core
+
         ctx.globalAlpha = alpha;
         ctx.beginPath();
         ctx.arc(pr.x, pr.y, 4.2 * pr.dist, 0, Math.PI * 2);
         ctx.fill();
 
-        // Crisp pill label when in foreground half
         if (pr.z > -0.75) {
           ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, monospace";
           const tw = ctx.measureText(sat.label).width;
           const bx = pr.x + 10;
           const by = pr.y - 11;
-          ctx.fillStyle = "rgba(5, 8, 17, 0.84)";
+          ctx.fillStyle = "rgba(5, 8, 17, 0.86)";
           ctx.strokeStyle = sat.color;
           ctx.lineWidth = 1;
           ctx.beginPath();
@@ -299,7 +307,56 @@
     });
   });
 
-  // ---- 4. Interactive Code Showcase Tabs & Copy ----
+  // ---- 4. Clean Single-Pass IDE Syntax Highlighter ----
+  function escHtml(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  const TOKEN_RE =
+    /("(?:\\.|[^"\n])*"|'(?:\\.|[^'\n])*'|\b(?:GET|POST|PUT|DELETE|curl|make|cargo|keyward|rustup)\b|\b(?:pub|extern|fn|let|mut|static|struct|import|from|export|async|function|const|return|if|throw|def|new|true|false)\b|\b\d+(?:\.\d+)?\b)/g;
+
+  function tokenizeChunk(text) {
+    let out = "";
+    let last = 0;
+    TOKEN_RE.lastIndex = 0;
+    let m;
+    while ((m = TOKEN_RE.exec(text)) !== null) {
+      if (m.index > last) out += escHtml(text.slice(last, m.index));
+      const tok = m[0];
+      if (tok.startsWith('"') || tok.startsWith("'")) {
+        out += `<span class="tok-s">${escHtml(tok)}</span>`;
+      } else if (/^\d/.test(tok)) {
+        out += `<span class="tok-n">${escHtml(tok)}</span>`;
+      } else if (/^(GET|POST|PUT|DELETE|curl|make|cargo|keyward|rustup)$/.test(tok)) {
+        out += `<span class="tok-m">${escHtml(tok)}</span>`;
+      } else {
+        out += `<span class="tok-k">${escHtml(tok)}</span>`;
+      }
+      last = TOKEN_RE.lastIndex;
+    }
+    if (last < text.length) out += escHtml(text.slice(last));
+    return out;
+  }
+
+  function highlightLine(line) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("#") || trimmed.startsWith("//")) {
+      return `<span class="tok-c">${escHtml(line)}</span>`;
+    }
+    const yamlKey = line.match(/^(\s*-?\s*)([a-zA-Z0-9_-]+)(:\s*)(.*)$/);
+    if (yamlKey && !trimmed.startsWith("http") && !trimmed.startsWith("curl")) {
+      return `${escHtml(yamlKey[1])}<span class="tok-p">${escHtml(yamlKey[2])}</span>${escHtml(yamlKey[3])}${tokenizeChunk(yamlKey[4])}`;
+    }
+    return tokenizeChunk(line);
+  }
+
+  document.querySelectorAll("pre[data-lang]").forEach((pre) => {
+    const raw = pre.textContent;
+    pre.dataset.raw = raw;
+    pre.innerHTML = raw.split("\n").map(highlightLine).join("\n");
+  });
+
+  // ---- 5. Interactive Code Showcase Tabs & Animated Copy ----
   const tabs = document.querySelectorAll(".code-tab");
   const panels = document.querySelectorAll(".code-panel");
   tabs.forEach((tab) => {
@@ -315,11 +372,16 @@
       const targetId = btn.getAttribute("data-copy-target");
       const el = document.getElementById(targetId);
       if (!el) return;
+      const text = (el.dataset.raw || el.textContent).trim();
       try {
-        await navigator.clipboard.writeText(el.textContent.trim());
+        await navigator.clipboard.writeText(text);
         const prev = btn.textContent;
-        btn.textContent = "Copied!";
-        setTimeout(() => (btn.textContent = prev), 1500);
+        btn.textContent = "✓ Copied";
+        btn.classList.add("copied");
+        setTimeout(() => {
+          btn.textContent = prev;
+          btn.classList.remove("copied");
+        }, 1600);
       } catch {
         btn.textContent = "Copy failed";
       }
