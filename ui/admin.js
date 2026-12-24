@@ -1,1104 +1,2342 @@
 (() => {
-  const tokenInput = document.getElementById("admin-token");
-  const globalOrgSelect = document.getElementById("global-org-select");
-  const connPill = document.getElementById("conn-pill");
-  const connPillText = document.getElementById("conn-pill-text");
-  const lockedBanner = document.getElementById("locked-banner");
-  const btnDisconnect = document.getElementById("btn-disconnect");
-  const toastStack = document.getElementById("toast-stack");
-  const tooltipEl = document.getElementById("tooltip-bubble");
+  "use strict";
 
-  // Crisp inline SVG icons for table actions
-  const ICONS = {
-    select: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
-    copy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
-    trash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`,
-    userOff: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="18" y1="8" x2="23" y2="13"/><line x1="23" y1="8" x2="18" y2="13"/></svg>`,
-    userCheck: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/></svg>`,
+  // =========================================================================
+  // Application State
+  // =========================================================================
+  const state = {
+    token: sessionStorage.getItem("keyward_admin_token") || "",
+    connected: false,
+    activeTab: "overview",
+    activeOrgId: "",
+    activeProjectId: "",
+    orgs: [],
+    projects: [],
+    users: [],
+    userRoles: {}, // { [userId]: Role[] }
+    roles: [],
+    clients: [],
+    hooks: [],
+    auditItems: [],
+    auditTotal: 0,
+    auditOffset: 0,
+    auditLimit: 25,
+    auditCategory: "all",
+    userFilterStatus: "all",
+    userSearchQuery: "",
+    telemetryTab: "readyz",
+    telemetry: {
+      readyz: null,
+      jwks: null,
+      discovery: null,
+      readyzLatencyMs: null,
+    },
+    lastCreatedSecret: "",
+    cmdSelectedIdx: 0,
+    cmdFiltered: [],
   };
 
-  // Floating tooltip controller (never clipped by scrollable tables)
+  const TAB_TITLES = {
+    overview: "Overview",
+    orgs: "Orgs & Projects",
+    users: "Users",
+    roles: "Roles & RBAC",
+    clients: "OAuth 2.1 Clients",
+    audit: "Audit Logs",
+    hooks: "Wasm Hooks",
+  };
+
+  // =========================================================================
+  // Crisp Inline SVG Icon Helpers
+  // =========================================================================
+  const ICON = {
+    eye: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`,
+    copy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
+    trash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`,
+    edit: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>`,
+    target: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>`,
+    shieldPlus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="14"/><line x1="9" y1="11" x2="15" y2="11"/></svg>`,
+    userCheck: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/></svg>`,
+    userSlash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="18" y1="8" x2="23" y2="13"/><line x1="23" y1="8" x2="18" y2="13"/></svg>`,
+    terminal: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>`,
+  };
+
+  // =========================================================================
+  // DOM & Utility Helpers
+  // =========================================================================
+  const $ = (id) => document.getElementById(id);
+
+  function esc(val) {
+    return String(val ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function slugify(str) {
+    return String(str || "")
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48);
+  }
+
+  function initials(nameOrEmail) {
+    const clean = String(nameOrEmail || "?").trim();
+    const parts = clean.split(/[\s@._-]+/).filter(Boolean);
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return clean.slice(0, 2).toUpperCase();
+  }
+
+  function fmtDate(iso) {
+    if (!iso) return "—";
+    try {
+      const d = new Date(iso);
+      return d.toLocaleString(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    } catch {
+      return iso;
+    }
+  }
+
+  function timeAgo(iso) {
+    if (!iso) return "";
+    const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+    if (diffSec < 60) return `${diffSec}s ago`;
+    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+    return `${Math.floor(diffSec / 86400)}d ago`;
+  }
+
+  function bytesToBase64(uint8) {
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < uint8.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, uint8.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+
+  async function copyText(text, label = "Copied to clipboard") {
+    try {
+      await navigator.clipboard.writeText(String(text));
+      toast(label, "success");
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = String(text);
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      toast(label, "success");
+    }
+  }
+
+  // =========================================================================
+  // Toast Notifications
+  // =========================================================================
+  function toast(message, type = "info") {
+    const stack = $("toast-stack");
+    const el = document.createElement("div");
+    el.className = `toast ${type}`;
+    const color =
+      type === "success" ? "#34d399" : type === "error" ? "#f87171" : "#60a5fa";
+    el.innerHTML = `<span style="width:8px;height:8px;border-radius:50%;background:${color};flex-shrink:0;"></span><span>${esc(message)}</span>`;
+    stack.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = "0";
+      el.style.transform = "translateY(4px)";
+      el.style.transition = "all 0.2s ease";
+      setTimeout(() => el.remove(), 220);
+    }, 3600);
+  }
+
+  // =========================================================================
+  // Floating Viewport-Clamped Tooltip
+  // =========================================================================
+  const tooltipEl = $("tooltip-bubble");
+  let activeTooltipTarget = null;
+
   function showTooltip(target) {
-    const text = target.getAttribute("data-tooltip");
+    const text = target?.getAttribute("data-tooltip");
     if (!text) return;
+    activeTooltipTarget = target;
     tooltipEl.textContent = text;
     tooltipEl.classList.add("visible");
+
     const rect = target.getBoundingClientRect();
     const tipRect = tooltipEl.getBoundingClientRect();
     let left = rect.left + rect.width / 2;
     const minLeft = tipRect.width / 2 + 10;
     const maxLeft = window.innerWidth - tipRect.width / 2 - 10;
     left = Math.max(minLeft, Math.min(maxLeft, left));
+
     let top = rect.top - tipRect.height - 8;
-    if (top < 8) top = rect.bottom + 8;
+    if (top < 8) {
+      top = rect.bottom + 8;
+    }
     tooltipEl.style.left = `${left}px`;
     tooltipEl.style.top = `${top}px`;
   }
 
   function hideTooltip() {
+    activeTooltipTarget = null;
     tooltipEl.classList.remove("visible");
   }
 
   document.addEventListener("pointerover", (e) => {
-    const el = e.target.closest("[data-tooltip]");
-    if (el) showTooltip(el);
+    const target = e.target.closest("[data-tooltip]");
+    if (target) showTooltip(target);
   });
   document.addEventListener("pointerout", (e) => {
-    const el = e.target.closest("[data-tooltip]");
-    if (el) hideTooltip();
+    if (activeTooltipTarget && !activeTooltipTarget.contains(e.relatedTarget)) {
+      hideTooltip();
+    }
   });
   document.addEventListener("focusin", (e) => {
-    const el = e.target.closest("[data-tooltip]");
-    if (el) showTooltip(el);
+    const target = e.target.closest("[data-tooltip]");
+    if (target) showTooltip(target);
   });
-  document.addEventListener("focusout", (e) => {
-    const el = e.target.closest("[data-tooltip]");
-    if (el) hideTooltip();
-  });
+  document.addEventListener("focusout", hideTooltip);
+  document.addEventListener("scroll", hideTooltip, true);
   document.addEventListener("click", hideTooltip);
-  window.addEventListener("scroll", hideTooltip, true);
 
-  const state = {
-    connected: false,
-    activeTab: "overview",
-    orgs: [],
-    activeOrgId: "",
-    projects: [],
-    users: [],
-    userRoles: {},
-    roles: [],
-    clients: [],
-    hooks: [],
-    auditOffset: 0,
-    auditLimit: 25,
-    auditTotal: 0,
-    lastCreatedSecret: "",
-  };
+  // =========================================================================
+  // Custom Glass Confirm Modal (Zero Native confirm())
+  // =========================================================================
+  let confirmResolver = null;
 
-  // ---- Utilities ----
-  function toast(msg, kind = "info") {
-    const el = document.createElement("div");
-    el.className = `toast ${kind}`;
-    el.textContent = msg;
-    toastStack.appendChild(el);
-    setTimeout(() => el.remove(), 4200);
-  }
+  function confirmDialog({ title, message, confirmText = "Delete", danger = true }) {
+    $("confirm-title").textContent = title;
+    $("confirm-message").textContent = message;
+    const okBtn = $("btn-confirm-ok");
+    okBtn.textContent = confirmText;
+    okBtn.className = danger ? "btn btn-danger" : "btn btn-primary";
+    $("confirm-modal").classList.remove("hidden");
+    okBtn.focus();
 
-  function escapeHtml(s) {
-    return String(s ?? "")
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;")
-      .replaceAll('"', "&quot;")
-      .replaceAll("'", "&#39;");
-  }
-
-  function slugify(str) {
-    return str
-      .toLowerCase()
-      .trim()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "");
-  }
-
-  function formatTime(iso) {
-    if (!iso) return "—";
-    try {
-      return new Date(iso).toLocaleString();
-    } catch {
-      return iso;
-    }
-  }
-
-  function eventBadgeClass(eventType) {
-    if (!eventType) return "";
-    if (eventType.includes("failed") || eventType.includes("denied") || eventType.includes("reuse")) return "danger";
-    if (eventType.startsWith("oauth.")) return "blue";
-    if (eventType.startsWith("wasm_hook.")) return "purple";
-    if (eventType.startsWith("config.") || eventType.startsWith("totp.") || eventType.startsWith("passkey.")) return "ok";
-    return "";
-  }
-
-  function uint8ToBase64(bytes) {
-    const chunkSize = 0x8000;
-    const parts = [];
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-      parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize)));
-    }
-    return btoa(parts.join(""));
-  }
-
-  async function copyText(text, label = "Copied to clipboard.") {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast(label, "success");
-    } catch {
-      toast("Clipboard copy blocked by browser.", "error");
-    }
-  }
-
-  function authHeaders() {
-    const token = tokenInput.value.trim();
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  }
-
-  async function api(url, opts = {}) {
-    const res = await fetch(url, {
-      ...opts,
-      headers: {
-        "Content-Type": "application/json",
-        ...authHeaders(),
-        ...(opts.headers || {}),
-      },
+    return new Promise((resolve) => {
+      confirmResolver = resolve;
     });
-    const text = await res.text();
+  }
+
+  function resolveConfirm(result) {
+    $("confirm-modal").classList.add("hidden");
+    if (confirmResolver) {
+      const fn = confirmResolver;
+      confirmResolver = null;
+      fn(result);
+    }
+  }
+
+  $("btn-confirm-cancel").addEventListener("click", () => resolveConfirm(false));
+  $("btn-confirm-ok").addEventListener("click", () => resolveConfirm(true));
+  $("confirm-modal").addEventListener("click", (e) => {
+    if (e.target === $("confirm-modal")) resolveConfirm(false);
+  });
+
+  // =========================================================================
+  // Slide-Over Drawer Engine
+  // =========================================================================
+  function openDrawer({ title, bodyHtml, footHtml = "", onMount = null }) {
+    $("drawer-title").textContent = title;
+    $("drawer-body").innerHTML = bodyHtml;
+    $("drawer-foot").innerHTML = footHtml;
+    $("drawer-foot").classList.toggle("hidden", !footHtml);
+    $("drawer-backdrop").classList.remove("hidden");
+    if (typeof onMount === "function") onMount($("drawer"));
+  }
+
+  function closeDrawer() {
+    $("drawer-backdrop").classList.add("hidden");
+  }
+
+  $("btn-drawer-close").addEventListener("click", closeDrawer);
+  $("drawer-backdrop").addEventListener("click", (e) => {
+    if (e.target === $("drawer-backdrop")) closeDrawer();
+  });
+
+  // =========================================================================
+  // Theme & Collapsible Sidebar
+  // =========================================================================
+  function applyTheme(theme) {
+    const isLight = theme === "light";
+    document.documentElement.setAttribute("data-theme", isLight ? "light" : "dark");
+    localStorage.setItem("keyward_admin_theme", isLight ? "light" : "dark");
+    $("theme-icon-sun").classList.toggle("hidden", isLight);
+    $("theme-icon-moon").classList.toggle("hidden", !isLight);
+    $("btn-theme").setAttribute(
+      "data-tooltip",
+      isLight ? "Switch to dark mode" : "Switch to light mode"
+    );
+  }
+
+  function applyRailCollapsed(collapsed) {
+    $("app-shell").classList.toggle("collapsed", collapsed);
+    $("btn-expand-rail").classList.toggle("hidden", !collapsed);
+    localStorage.setItem("keyward_admin_rail", collapsed ? "collapsed" : "expanded");
+  }
+
+  $("btn-theme").addEventListener("click", () => {
+    const cur = document.documentElement.getAttribute("data-theme");
+    applyTheme(cur === "light" ? "dark" : "light");
+  });
+  $("btn-collapse-rail").addEventListener("click", () => applyRailCollapsed(true));
+  $("btn-expand-rail").addEventListener("click", () => applyRailCollapsed(false));
+
+  // =========================================================================
+  // Safe API Client Wrapper
+  // =========================================================================
+  async function api(path, options = {}) {
+    const headers = Object.assign({}, options.headers || {});
+    const needsAuth = options.auth !== false;
+    if (needsAuth) {
+      if (!state.token) {
+        openAuthModal();
+        throw new Error("Admin API key is not connected");
+      }
+      headers["Authorization"] = `Bearer ${state.token}`;
+    }
+    if (options.body && !headers["Content-Type"]) {
+      headers["Content-Type"] = "application/json";
+    }
+
+    const resp = await fetch(path, {
+      method: options.method || "GET",
+      headers,
+      body: options.body ? JSON.stringify(options.body) : undefined,
+    });
+
+    if (resp.status === 401 && needsAuth) {
+      disconnectAdmin(false);
+      openAuthModal();
+      throw new Error("Unauthorized — invalid or expired Admin API key");
+    }
+
+    if (resp.status === 204) return null;
+
+    const text = await resp.text();
     let data = null;
     if (text) {
       try {
         data = JSON.parse(text);
       } catch {
-        data = { error_description: text };
+        data = { message: text };
       }
     }
-    if (!res.ok) {
-      const msg = (data && (data.error_description || data.error)) || `HTTP ${res.status}`;
-      if (res.status === 401) {
-        setConnected(false);
-      }
+
+    if (!resp.ok) {
+      const msg =
+        data?.error_description ||
+        data?.error ||
+        data?.message ||
+        `HTTP ${resp.status}`;
       throw new Error(msg);
     }
     return data;
   }
 
-  function setConnected(isConnected) {
-    state.connected = isConnected;
-    connPill.className = `conn-pill ${isConnected ? "connected" : "locked"}`;
-    connPillText.textContent = isConnected ? "Admin Connected" : "Not Connected";
-    lockedBanner.classList.toggle("hidden", isConnected);
-    btnDisconnect.classList.toggle("hidden", !isConnected);
-    if (!isConnected) {
-      state.orgs = [];
-      state.activeOrgId = "";
-      globalOrgSelect.innerHTML = `<option value="">Not connected</option>`;
-      document.getElementById("kpi-orgs").textContent = "—";
-      document.getElementById("kpi-audit").textContent = "—";
+  // =========================================================================
+  // Admin Auth Connect Modal
+  // =========================================================================
+  function updateAuthUI() {
+    const statusBtn = $("btn-auth-status");
+    const statusLabel = $("auth-status-label");
+    const notice = $("auth-notice");
+    const disconnectBtn = $("btn-modal-disconnect");
+
+    if (state.connected) {
+      statusBtn.classList.remove("locked");
+      statusBtn.classList.add("connected");
+      statusLabel.textContent = "Admin Connected";
+      notice.classList.add("hidden");
+      disconnectBtn.classList.remove("hidden");
+    } else {
+      statusBtn.classList.remove("connected");
+      statusBtn.classList.add("locked");
+      statusLabel.textContent = "Connect Admin Key";
+      notice.classList.remove("hidden");
+      disconnectBtn.classList.add("hidden");
     }
   }
 
-  // ---- Navigation & Global Tenant Switcher ----
-  document.querySelectorAll(".nav-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const tab = btn.dataset.tab;
-      state.activeTab = tab;
-      document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b === btn));
-      document.querySelectorAll("main > section").forEach((s) => {
-        s.classList.toggle("hidden", s.id !== `tab-${tab}`);
-      });
-      loadActiveTab();
-    });
-  });
-
-  globalOrgSelect.addEventListener("change", () => {
-    state.activeOrgId = globalOrgSelect.value;
-    state.auditOffset = 0;
-    document.getElementById("created-secret-box").classList.add("hidden");
-    loadActiveTab();
-    loadOverviewAdminKpis();
-  });
-
-  async function loadActiveTab() {
-    if (state.activeTab === "overview") {
-      await loadOverview();
-      return;
-    }
-    if (!state.connected) {
-      toast("Connect with your Admin Bearer Token first.", "info");
-      return;
-    }
-    if (state.orgs.length === 0) {
-      await loadOrgs();
-    }
-    switch (state.activeTab) {
-      case "orgs":
-        await loadOrgs();
-        await loadProjects();
-        break;
-      case "users":
-        await loadUsers();
-        break;
-      case "roles":
-        await Promise.all([loadProjects(), loadUsers()]);
-        await loadRoles();
-        break;
-      case "clients":
-        await loadProjects();
-        await loadClients();
-        break;
-      case "audit":
-        await loadAudit();
-        break;
-      case "hooks":
-        await loadHooks();
-        break;
-    }
+  function openAuthModal() {
+    $("modal-admin-key").value = state.token || "";
+    $("auth-modal").classList.remove("hidden");
+    setTimeout(() => $("modal-admin-key").focus(), 30);
   }
 
-  // ---- Connect / Disconnect ----
-  async function connectWithToken(token, silent = false) {
-    const trimmed = token.trim();
+  function closeAuthModal() {
+    $("auth-modal").classList.add("hidden");
+  }
+
+  function disconnectAdmin(notify = true) {
+    state.token = "";
+    state.connected = false;
+    state.orgs = [];
+    state.projects = [];
+    state.users = [];
+    state.userRoles = {};
+    state.roles = [];
+    state.clients = [];
+    state.hooks = [];
+    state.auditItems = [];
+    state.auditTotal = 0;
+    state.activeOrgId = "";
+    state.activeProjectId = "";
+    sessionStorage.removeItem("keyward_admin_token");
+    updateAuthUI();
+    renderOrgSelectors();
+    updateSidebarCounts();
+    updateTopologyAndPosture();
+    renderRecentActivity();
+    if (notify) toast("Disconnected from Admin API", "info");
+  }
+
+  async function connectWithKey(key, silent = false) {
+    const trimmed = String(key || "").trim();
     if (!trimmed) {
-      setConnected(false);
-      if (!silent) toast("Enter an Admin Bearer Token.", "error");
+      toast("Please enter an Admin API key", "error");
       return false;
     }
-    tokenInput.value = trimmed;
+    state.token = trimmed;
     try {
-      await loadOrgs();
+      const orgs = await api("/api/v1/orgs");
       sessionStorage.setItem("keyward_admin_token", trimmed);
-      setConnected(true);
-      if (!silent) toast("Connected to Keyward Admin API.", "success");
-      await loadOverviewAdminKpis();
-      if (state.activeTab !== "overview") {
-        await loadActiveTab();
+      state.connected = true;
+      state.orgs = Array.isArray(orgs) ? orgs : [];
+      if (!state.activeOrgId || !state.orgs.some((o) => o.id === state.activeOrgId)) {
+        state.activeOrgId = state.orgs[0]?.id || "";
       }
+      updateAuthUI();
+      closeAuthModal();
+      await loadOrgScopeData();
+      if (!silent) toast("Connected to Keyward Admin API", "success");
       return true;
     } catch (err) {
-      setConnected(false);
-      if (!silent) toast(`Connection failed: ${err.message}`, "error");
+      state.connected = false;
+      state.token = "";
+      sessionStorage.removeItem("keyward_admin_token");
+      updateAuthUI();
+      if (!silent) toast(err.message || "Authentication failed", "error");
       return false;
     }
   }
 
-  document.getElementById("form-connect").addEventListener("submit", async (e) => {
+  $("btn-auth-status").addEventListener("click", openAuthModal);
+  $("btn-open-auth-banner").addEventListener("click", openAuthModal);
+  $("btn-auth-modal-close").addEventListener("click", closeAuthModal);
+  $("btn-auth-cancel").addEventListener("click", closeAuthModal);
+  $("auth-modal").addEventListener("click", (e) => {
+    if (e.target === $("auth-modal")) closeAuthModal();
+  });
+  $("btn-fill-dev-key").addEventListener("click", () => {
+    $("modal-admin-key").value = "dev-admin-secret";
+    $("modal-admin-key").focus();
+  });
+  $("btn-modal-disconnect").addEventListener("click", () => {
+    closeAuthModal();
+    disconnectAdmin(true);
+  });
+  $("form-admin-auth").addEventListener("submit", async (e) => {
     e.preventDefault();
-    await connectWithToken(tokenInput.value, false);
+    const btn = $("btn-auth-submit");
+    btn.disabled = true;
+    btn.textContent = "Verifying…";
+    await connectWithKey($("modal-admin-key").value, false);
+    btn.disabled = false;
+    btn.textContent = "Connect";
   });
 
-  btnDisconnect.addEventListener("click", () => {
-    sessionStorage.removeItem("keyward_admin_token");
-    tokenInput.value = "";
-    setConnected(false);
-    toast("Disconnected from Admin API.", "info");
+  // =========================================================================
+  // Tab Navigation & Sync
+  // =========================================================================
+  function switchTab(tab) {
+    if (!TAB_TITLES[tab]) return;
+    state.activeTab = tab;
+    $("breadcrumb-current").textContent = TAB_TITLES[tab];
+
+    document.querySelectorAll(".nav-item[data-tab]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.tab === tab);
+    });
+    Object.keys(TAB_TITLES).forEach((t) => {
+      const el = $(`tab-${t}`);
+      if (el) el.classList.toggle("hidden", t !== tab);
+    });
+
+    renderActiveTab();
+  }
+
+  document.querySelectorAll(".nav-item[data-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
 
-  // ---- 1. Overview ----
-  async function loadOverview() {
+  document.querySelectorAll(".topo-node[data-jump]").forEach((node) => {
+    node.addEventListener("click", () => switchTab(node.dataset.jump));
+  });
+
+  $("btn-view-all-audit").addEventListener("click", () => switchTab("audit"));
+
+  $("btn-refresh").addEventListener("click", async () => {
+    await loadPublicTelemetry();
+    if (state.connected) {
+      await refreshOrgsAndScope();
+      toast("Workspace synced", "info");
+    } else {
+      toast("Telemetry refreshed", "info");
+    }
+  });
+
+  // =========================================================================
+  // Public Telemetry (/readyz, JWKS, OIDC Discovery)
+  // =========================================================================
+  async function loadPublicTelemetry() {
+    const t0 = performance.now();
     try {
-      const [readyzRes, jwksRes, discRes] = await Promise.all([
-        fetch("/readyz"),
-        fetch("/.well-known/jwks.json"),
-        fetch("/.well-known/openid-configuration"),
+      const [readyz, jwks, discovery] = await Promise.all([
+        api("/readyz", { auth: false }),
+        api("/.well-known/jwks.json", { auth: false }),
+        api("/.well-known/openid-configuration", { auth: false }),
       ]);
-      const [readyz, jwks, disc] = await Promise.all([
-        readyzRes.json(),
-        jwksRes.json(),
-        discRes.json(),
-      ]);
+      const latency = Math.max(1, Math.round(performance.now() - t0));
+      state.telemetry = { readyz, jwks, discovery, readyzLatencyMs: latency };
 
-      const isReady = readyz.status === "ready";
-      document.getElementById("kpi-health").textContent = isReady ? "Healthy" : "Degraded";
-      document.getElementById("kpi-db-latency").textContent =
-        readyz.database && readyz.database.latency_ms != null
-          ? `DB connected (${readyz.database.latency_ms} ms)`
-          : "DB status unavailable";
-      const badge = document.getElementById("overview-ready-badge");
-      badge.textContent = isReady ? "ready" : "not_ready";
-      badge.className = `badge ${isReady ? "ok" : "danger"}`;
+      const healthy = readyz?.status === "ready";
+      $("kpi-health").textContent = healthy ? "Healthy" : "Degraded";
+      $("kpi-health").style.color = healthy ? "#34d399" : "#fbbf24";
+      $("kpi-health-foot").textContent = `DB: ${readyz?.database?.status || "?"} · ${latency}ms probe`;
 
-      const activeKid = (readyz.signing_key && readyz.signing_key.active_kid) || "—";
-      const keyCount = Array.isArray(jwks.keys) ? jwks.keys.length : 0;
-      document.getElementById("kpi-kid").textContent = activeKid;
-      document.getElementById("kpi-jwks-count").textContent = `${keyCount} key(s) published in JWKS`;
+      const kid = readyz?.signing_key?.active_kid || jwks?.keys?.[0]?.kid || "—";
+      const keyCount = Array.isArray(jwks?.keys) ? jwks.keys.length : 0;
+      $("kpi-kid").textContent = kid;
+      $("kpi-jwks-count").textContent = `${keyCount} active public key${keyCount === 1 ? "" : "s"} in JWKS`;
+      $("topo-kid-short").textContent = `kid: ${kid.slice(0, 14)}`;
 
-      document.getElementById("readyz-out").textContent = JSON.stringify(readyz, null, 2);
-      document.getElementById("jwks-out").textContent = JSON.stringify(jwks, null, 2);
-      document.getElementById("discovery-out").textContent = JSON.stringify(disc, null, 2);
-
-      if (state.connected) {
-        await loadOverviewAdminKpis();
-      }
+      renderTelemetryCode();
+      updateTopologyAndPosture();
     } catch (err) {
-      toast(`Failed to load cluster overview: ${err.message}`, "error");
+      $("kpi-health").textContent = "Unreachable";
+      $("kpi-health").style.color = "#f87171";
+      $("kpi-health-foot").textContent = err.message || "Probe failed";
     }
   }
 
-  async function loadOverviewAdminKpis() {
+  function renderTelemetryCode() {
+    const payload = state.telemetry[state.telemetryTab];
+    $("telemetry-json").textContent = payload
+      ? JSON.stringify(payload, null, 2)
+      : "No telemetry loaded yet.";
+  }
+
+  document.querySelectorAll(".sub-tab[data-telemetry]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.telemetryTab = btn.dataset.telemetry;
+      document.querySelectorAll(".sub-tab[data-telemetry]").forEach((b) =>
+        b.classList.toggle("active", b === btn)
+      );
+      renderTelemetryCode();
+    });
+  });
+
+  $("btn-copy-telemetry").addEventListener("click", () => {
+    copyText($("telemetry-json").textContent, "Telemetry JSON copied");
+  });
+
+  // =========================================================================
+  // Organization & Project Scope Loading
+  // =========================================================================
+  async function refreshOrgsAndScope() {
     if (!state.connected) return;
-    document.getElementById("kpi-orgs").textContent = String(state.orgs.length);
-    if (!state.activeOrgId) {
-      document.getElementById("kpi-audit").textContent = "0";
-      return;
-    }
     try {
-      const page = await api(`/api/v1/orgs/${state.activeOrgId}/audit-logs?limit=1&offset=0`);
-      document.getElementById("kpi-audit").textContent = String(page.total);
-    } catch {
-      document.getElementById("kpi-audit").textContent = "—";
-    }
-  }
-
-  document.getElementById("btn-refresh-overview").addEventListener("click", loadOverview);
-  document.getElementById("btn-rotate-key").addEventListener("click", async () => {
-    if (!state.connected) {
-      toast("Connect with your Admin Bearer Token to rotate signing keys.", "error");
-      return;
-    }
-    if (!confirm("Rotate the active signing key now? Existing tokens remain verifiable via JWKS.")) return;
-    try {
-      const res = await api("/api/v1/keys/rotate", { method: "POST", body: "{}" });
-      toast(`Active signing key rotated to ${res.active_kid}`, "success");
-      await loadOverview();
+      const orgs = await api("/api/v1/orgs");
+      state.orgs = Array.isArray(orgs) ? orgs : [];
+      if (!state.activeOrgId || !state.orgs.some((o) => o.id === state.activeOrgId)) {
+        state.activeOrgId = state.orgs[0]?.id || "";
+      }
+      await loadOrgScopeData();
     } catch (err) {
       toast(err.message, "error");
     }
-  });
-
-  // ---- 2. Organizations & Projects ----
-  function syncGlobalOrgDropdown() {
-    const prev = state.activeOrgId;
-    if (state.orgs.length === 0) {
-      globalOrgSelect.innerHTML = `<option value="">No organizations yet</option>`;
-      state.activeOrgId = "";
-      return;
-    }
-    globalOrgSelect.innerHTML = state.orgs
-      .map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.name)} (${escapeHtml(o.slug)})</option>`)
-      .join("");
-    if (prev && state.orgs.some((o) => o.id === prev)) {
-      state.activeOrgId = prev;
-    } else {
-      state.activeOrgId = state.orgs[0].id;
-    }
-    globalOrgSelect.value = state.activeOrgId;
   }
 
-  async function loadOrgs() {
-    state.orgs = await api("/api/v1/orgs");
-    syncGlobalOrgDropdown();
-    const tbody = document.getElementById("orgs-table");
-    if (state.orgs.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="4" class="empty-state">No organizations found. Create one above.</td></tr>`;
+  async function loadOrgScopeData() {
+    renderOrgSelectors();
+    if (!state.connected || !state.activeOrgId) {
+      state.projects = [];
+      state.users = [];
+      state.userRoles = {};
+      state.roles = [];
+      state.clients = [];
+      state.hooks = [];
+      state.auditItems = [];
+      state.auditTotal = 0;
+      state.activeProjectId = "";
+      renderProjectSelectors();
+      updateSidebarCounts();
+      updateTopologyAndPosture();
+      renderActiveTab();
       return;
     }
-    tbody.innerHTML = state.orgs
+
+    try {
+      const [projects, users, hooks, auditPage] = await Promise.all([
+        api(`/api/v1/orgs/${state.activeOrgId}/projects`),
+        api(`/api/v1/orgs/${state.activeOrgId}/users`),
+        api(`/api/v1/orgs/${state.activeOrgId}/hooks`),
+        api(`/api/v1/orgs/${state.activeOrgId}/audit-logs?limit=${state.auditLimit}&offset=${state.auditOffset}`),
+      ]);
+
+      state.projects = Array.isArray(projects) ? projects : [];
+      state.users = Array.isArray(users) ? users : [];
+      state.hooks = Array.isArray(hooks) ? hooks : [];
+      state.auditItems = Array.isArray(auditPage?.items) ? auditPage.items : [];
+      state.auditTotal = Number(auditPage?.total ?? state.auditItems.length);
+
+      if (
+        !state.activeProjectId ||
+        !state.projects.some((p) => p.id === state.activeProjectId)
+      ) {
+        state.activeProjectId = state.projects[0]?.id || "";
+      }
+
+      renderProjectSelectors();
+      await Promise.all([loadProjectScopeData(), loadAllUserRoles()]);
+
+      updateSidebarCounts();
+      updateTopologyAndPosture();
+      renderRecentActivity();
+      renderActiveTab();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function loadProjectScopeData() {
+    if (!state.connected || !state.activeProjectId) {
+      state.roles = [];
+      state.clients = [];
+      updateSidebarCounts();
+      updateTopologyAndPosture();
+      return;
+    }
+    try {
+      const [roles, clients] = await Promise.all([
+        api(`/api/v1/projects/${state.activeProjectId}/roles`),
+        api(`/api/v1/projects/${state.activeProjectId}/clients`),
+      ]);
+      state.roles = Array.isArray(roles) ? roles : [];
+      state.clients = Array.isArray(clients) ? clients : [];
+      updateSidebarCounts();
+      updateTopologyAndPosture();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function loadAllUserRoles() {
+    const map = {};
+    if (!state.connected || !state.users.length) {
+      state.userRoles = map;
+      return;
+    }
+    await Promise.all(
+      state.users.map(async (u) => {
+        try {
+          const roles = await api(`/api/v1/users/${u.id}/roles`);
+          map[u.id] = Array.isArray(roles) ? roles : [];
+        } catch {
+          map[u.id] = [];
+        }
+      })
+    );
+    state.userRoles = map;
+  }
+
+  function renderOrgSelectors() {
+    const sel = $("global-org-select");
+    if (!state.orgs.length) {
+      sel.innerHTML = `<option value="">No organizations</option>`;
+      $("tenant-dot").style.background = "var(--amber)";
+      return;
+    }
+    $("tenant-dot").style.background = "var(--emerald)";
+    sel.innerHTML = state.orgs
       .map(
-        (o) => `<tr>
-          <td><strong>${escapeHtml(o.name)}</strong></td>
-          <td class="mono">${escapeHtml(o.slug)}</td>
-          <td class="mono">${escapeHtml(o.id)}</td>
-          <td class="actions-cell">
-            <button type="button" class="icon-btn ok" data-select-org="${escapeHtml(o.id)}" data-tooltip="Switch active tenant to this organization" aria-label="Select organization">${ICONS.select}</button>
-            <button type="button" class="icon-btn" data-copy-org="${escapeHtml(o.id)}" data-tooltip="Copy organization UUID" aria-label="Copy organization UUID">${ICONS.copy}</button>
-            <button type="button" class="icon-btn danger" data-delete-org="${escapeHtml(o.id)}" data-org-name="${escapeHtml(o.name)}" data-tooltip="Delete organization and all nested resources" aria-label="Delete organization">${ICONS.trash}</button>
-          </td>
-        </tr>`
+        (o) =>
+          `<option value="${esc(o.id)}" ${o.id === state.activeOrgId ? "selected" : ""}>${esc(o.name)} (${esc(o.slug)})</option>`
       )
       .join("");
+  }
 
-    tbody.querySelectorAll("[data-select-org]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.activeOrgId = btn.getAttribute("data-select-org");
-        globalOrgSelect.value = state.activeOrgId;
-        loadProjects();
-        loadOverviewAdminKpis();
-        toast("Switched active tenant.", "info");
-      });
-    });
-    tbody.querySelectorAll("[data-copy-org]").forEach((btn) => {
-      btn.addEventListener("click", () =>
-        copyText(btn.getAttribute("data-copy-org"), "Copied organization ID.")
-      );
-    });
-    tbody.querySelectorAll("[data-delete-org]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const id = btn.getAttribute("data-delete-org");
-        const name = btn.getAttribute("data-org-name");
-        if (!confirm(`Delete organization "${name}" and all its projects, users, and clients?`)) return;
-        try {
-          await api(`/api/v1/orgs/${id}`, { method: "DELETE" });
-          toast(`Deleted organization "${name}".`, "success");
-          await loadOrgs();
-          await loadProjects();
-          await loadOverviewAdminKpis();
-        } catch (err) {
-          toast(err.message, "error");
-        }
+  function renderProjectSelectors() {
+    const html = state.projects.length
+      ? state.projects
+          .map(
+            (p) =>
+              `<option value="${esc(p.id)}" ${p.id === state.activeProjectId ? "selected" : ""}>Project: ${esc(p.name)}</option>`
+          )
+          .join("")
+      : `<option value="">No projects in org</option>`;
+    $("roles-project-select").innerHTML = html;
+    $("clients-project-select").innerHTML = html;
+  }
+
+  $("global-org-select").addEventListener("change", async (e) => {
+    state.activeOrgId = e.target.value;
+    state.activeProjectId = "";
+    state.auditOffset = 0;
+    await loadOrgScopeData();
+  });
+
+  async function handleProjectSwitch(e) {
+    state.activeProjectId = e.target.value;
+    $("roles-project-select").value = state.activeProjectId;
+    $("clients-project-select").value = state.activeProjectId;
+    await loadProjectScopeData();
+    renderActiveTab();
+  }
+  $("roles-project-select").addEventListener("change", handleProjectSwitch);
+  $("clients-project-select").addEventListener("change", handleProjectSwitch);
+
+  function updateSidebarCounts() {
+    const dash = state.connected ? "0" : "—";
+    $("count-orgs").textContent = state.connected ? String(state.orgs.length) : dash;
+    $("count-users").textContent = state.connected ? String(state.users.length) : dash;
+    $("count-roles").textContent = state.connected ? String(state.roles.length) : dash;
+    $("count-clients").textContent = state.connected ? String(state.clients.length) : dash;
+    $("count-audit").textContent = state.connected ? String(state.auditTotal) : dash;
+    $("count-hooks").textContent = state.connected ? String(state.hooks.length) : dash;
+  }
+
+  // =========================================================================
+  // Overview: Posture Gauge, SVG Topology Graph & Recent Security Activity
+  // =========================================================================
+  function updateTopologyAndPosture() {
+    const ready = state.telemetry.readyz?.status === "ready";
+    const hasKey = Boolean(state.telemetry.readyz?.signing_key?.active_kid);
+
+    // Calculate live security posture score (out of 100)
+    let score = 0;
+    if (ready) score += 35; // DB & cluster ready
+    if (hasKey) score += 25; // Active EdDSA/ES256 signing key
+    if (state.connected) score += 15; // Authenticated admin control plane
+    if (state.auditTotal > 0) score += 10; // Append-only audit trail active
+    if (state.clients.length > 0) score += 8; // OAuth 2.1 PKCE clients configured
+    if (state.hooks.length > 0 || state.roles.length > 0) score += 7; // RBAC / Wasm policies
+
+    $("kpi-posture-score").textContent = `${score}%`;
+    const circumference = 113.1;
+    const offset = circumference - (circumference * score) / 100;
+    const arc = $("posture-gauge-arc");
+    arc.style.strokeDashoffset = String(offset.toFixed(1));
+    arc.style.stroke = score >= 80 ? "#10b981" : score >= 50 ? "#3b82f6" : "#f59e0b";
+
+    // Footprint KPI
+    if (state.connected) {
+      $("kpi-footprint").textContent = `${state.users.length} users`;
+      $("kpi-footprint-sub").textContent = `${state.orgs.length} orgs · ${state.projects.length} projects · ${state.clients.length} clients`;
+    } else {
+      $("kpi-footprint").textContent = "—";
+      $("kpi-footprint-sub").textContent = "Connect Admin Key to load tenants";
+    }
+
+    // Topology SVG nodes
+    const activeOrg = state.orgs.find((o) => o.id === state.activeOrgId);
+    $("topo-tenant-badge").textContent = activeOrg
+      ? `Scope: ${activeOrg.slug}`
+      : "No tenant active";
+    $("topo-org-name").textContent = activeOrg
+      ? activeOrg.name.slice(0, 12)
+      : "Unscoped";
+    $("topo-org-count").textContent = `${state.orgs.length} org${state.orgs.length === 1 ? "" : "s"}`;
+    $("topo-projects-val").textContent = `${state.projects.length} project${state.projects.length === 1 ? "" : "s"}`;
+    $("topo-clients-val").textContent = `${state.clients.length} OAuth 2.1 client${state.clients.length === 1 ? "" : "s"}`;
+    $("topo-users-val").textContent = `${state.users.length} identit${state.users.length === 1 ? "y" : "ies"}`;
+    $("topo-roles-val").textContent = `${state.roles.length} RBAC role${state.roles.length === 1 ? "" : "s"}`;
+    $("topo-hooks-val").textContent = `${state.hooks.length} Wasm hook${state.hooks.length === 1 ? "" : "s"}`;
+  }
+
+  function eventTone(eventType) {
+    const t = String(eventType || "").toLowerCase();
+    if (t.includes("fail") || t.includes("revok") || t.includes("delet") || t.includes("deny")) {
+      return "danger";
+    }
+    if (t.includes("wasm") || t.includes("token") || t.includes("deleg")) {
+      return "purple";
+    }
+    if (t.includes("creat") || t.includes("login") || t.includes("assign") || t.includes("verif")) {
+      return "ok";
+    }
+    return "blue";
+  }
+
+  function renderRecentActivity() {
+    const list = $("recent-activity-list");
+    if (!state.connected) {
+      list.innerHTML = `<div class="empty-state"><strong>Console locked</strong>Connect your Admin API Key to stream immutable audit events.</div>`;
+      return;
+    }
+    if (!state.auditItems.length) {
+      list.innerHTML = `<div class="empty-state"><strong>No audit events yet</strong>Security and admin actions will appear here in real time.</div>`;
+      return;
+    }
+    list.innerHTML = state.auditItems
+      .slice(0, 6)
+      .map((item, idx) => {
+        const tone = eventTone(item.event_type);
+        return `
+          <div class="activity-item" data-recent-idx="${idx}">
+            <div class="activity-left">
+              <span class="activity-dot ${tone}"></span>
+              <div style="min-width:0;">
+                <div class="activity-title truncate">${esc(item.event_type)}</div>
+                <div class="activity-meta truncate">${esc(item.actor_id || "system")} · ${esc(item.ip_address || "local")}</div>
+              </div>
+            </div>
+            <span class="activity-meta" style="flex-shrink:0;">${esc(timeAgo(item.created_at))}</span>
+          </div>
+        `;
+      })
+      .join("");
+
+    list.querySelectorAll(".activity-item").forEach((row) => {
+      row.addEventListener("click", () => {
+        const item = state.auditItems[Number(row.dataset.recentIdx)];
+        if (item) inspectAuditLog(item);
       });
     });
   }
 
-  async function loadProjects() {
-    const rolesSel = document.getElementById("roles-project-select");
-    const clientsSel = document.getElementById("clients-project-select");
-    const tbody = document.getElementById("projects-table");
+  $("btn-rotate-key").addEventListener("click", async () => {
+    const ok = await confirmDialog({
+      title: "Rotate Active Signing Key?",
+      message:
+        "A new EdDSA/ES256 keypair will be generated and promoted as active. Existing public keys remain in JWKS to verify in-flight tokens.",
+      confirmText: "Rotate Key",
+      danger: false,
+    });
+    if (!ok) return;
+    try {
+      const res = await api("/api/v1/keys/rotate", { method: "POST" });
+      toast(`Rotated active signing key → ${res.active_kid}`, "success");
+      await loadPublicTelemetry();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
 
-    if (!state.activeOrgId) {
-      state.projects = [];
-      rolesSel.innerHTML = `<option value="">No project</option>`;
-      clientsSel.innerHTML = `<option value="">No project</option>`;
-      tbody.innerHTML = `<tr><td colspan="4" class="empty-state">Create or select an organization first.</td></tr>`;
+  $("btn-overview-new-user").addEventListener("click", () => {
+    if (!state.connected) return openAuthModal();
+    openCreateUserDrawer();
+  });
+
+  // =========================================================================
+  // Active Tab Renderer Dispatch
+  // =========================================================================
+  function renderActiveTab() {
+    switch (state.activeTab) {
+      case "overview":
+        renderRecentActivity();
+        updateTopologyAndPosture();
+        break;
+      case "orgs":
+        renderOrgsAndProjects();
+        break;
+      case "users":
+        renderUsersTable();
+        break;
+      case "roles":
+        renderRolesTable();
+        break;
+      case "clients":
+        renderClientsTable();
+        break;
+      case "audit":
+        renderAuditTable();
+        break;
+      case "hooks":
+        renderHooksTable();
+        break;
+    }
+  }
+
+  // =========================================================================
+  // TAB: Organizations & Projects
+  // =========================================================================
+  function renderOrgsAndProjects() {
+    const orgsBody = $("orgs-tbody");
+    $("orgs-total-badge").textContent = `${state.orgs.length} organization${state.orgs.length === 1 ? "" : "s"}`;
+
+    if (!state.connected) {
+      orgsBody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>Admin API disconnected</strong>Connect with your Admin API Key to view organizations.</td></tr>`;
+    } else if (!state.orgs.length) {
+      orgsBody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>No organizations yet</strong>Click "+ New Organization" to create your first tenant.</td></tr>`;
+    } else {
+      orgsBody.innerHTML = state.orgs
+        .map((o) => {
+          const isCurrent = o.id === state.activeOrgId;
+          return `
+            <tr>
+              <td>
+                <strong>${esc(o.name)}</strong>
+                ${isCurrent ? `<span class="badge ok" style="margin-left:8px;">Active Scope</span>` : ""}
+              </td>
+              <td class="mono">${esc(o.slug)}</td>
+              <td class="mono muted">${esc(o.id)}</td>
+              <td class="muted">${esc(fmtDate(o.created_at))}</td>
+              <td>
+                <div class="actions-cell">
+                  <button class="icon-btn ok" type="button" data-action="scope-org" data-id="${esc(o.id)}" data-tooltip="Set as active tenant scope">${ICON.target}</button>
+                  <button class="icon-btn" type="button" data-action="edit-org" data-id="${esc(o.id)}" data-tooltip="Edit organization">${ICON.edit}</button>
+                  <button class="icon-btn" type="button" data-action="copy-text" data-val="${esc(o.id)}" data-tooltip="Copy organization ID">${ICON.copy}</button>
+                  <button class="icon-btn danger" type="button" data-action="delete-org" data-id="${esc(o.id)}" data-tooltip="Delete organization">${ICON.trash}</button>
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join("");
+    }
+
+    const activeOrg = state.orgs.find((o) => o.id === state.activeOrgId);
+    $("projects-org-name").textContent = activeOrg ? activeOrg.slug : "—";
+    $("projects-total-badge").textContent = `${state.projects.length} project${state.projects.length === 1 ? "" : "s"}`;
+    const projBody = $("projects-tbody");
+
+    if (!state.connected || !activeOrg) {
+      projBody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>No active organization</strong>Select an organization to inspect its projects.</td></tr>`;
+    } else if (!state.projects.length) {
+      projBody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>No projects in ${esc(activeOrg.name)}</strong>Click "+ New Project" to create one.</td></tr>`;
+    } else {
+      projBody.innerHTML = state.projects
+        .map((p) => {
+          const isCurrent = p.id === state.activeProjectId;
+          return `
+            <tr>
+              <td>
+                <strong>${esc(p.name)}</strong>
+                ${isCurrent ? `<span class="badge blue" style="margin-left:8px;">Selected</span>` : ""}
+              </td>
+              <td class="mono">${esc(p.slug)}</td>
+              <td class="mono muted">${esc(p.id)}</td>
+              <td class="muted">${esc(fmtDate(p.created_at))}</td>
+              <td>
+                <div class="actions-cell">
+                  <button class="icon-btn ok" type="button" data-action="scope-project" data-id="${esc(p.id)}" data-tooltip="Inspect project clients & roles">${ICON.target}</button>
+                  <button class="icon-btn" type="button" data-action="edit-project" data-id="${esc(p.id)}" data-tooltip="Edit project">${ICON.edit}</button>
+                  <button class="icon-btn" type="button" data-action="copy-text" data-val="${esc(p.id)}" data-tooltip="Copy project ID">${ICON.copy}</button>
+                  <button class="icon-btn danger" type="button" data-action="delete-project" data-id="${esc(p.id)}" data-tooltip="Delete project">${ICON.trash}</button>
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join("");
+    }
+  }
+
+  function openCreateOrgDrawer(existing = null) {
+    if (!state.connected) return openAuthModal();
+    const isEdit = Boolean(existing);
+    openDrawer({
+      title: isEdit ? `Edit Organization` : "New Organization",
+      bodyHtml: `
+        <form id="drawer-form-org">
+          <div class="field">
+            <label class="field-label" for="d-org-name">Organization Name</label>
+            <input type="text" id="d-org-name" value="${esc(existing?.name || "")}" placeholder="Acme Corporation" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-org-slug">Tenant Slug</label>
+            <input type="text" id="d-org-slug" value="${esc(existing?.slug || "")}" placeholder="acme" required />
+            <p class="muted" style="font-size:12px;margin:5px 0 0;">Used in hosted login URLs: <span class="mono">/login?org_slug=&lt;slug&gt;</span></p>
+          </div>
+        </form>
+      `,
+      footHtml: `
+        <button class="btn btn-secondary" type="button" id="d-cancel">Cancel</button>
+        <button class="btn btn-primary" type="submit" form="drawer-form-org">${isEdit ? "Save Changes" : "Create Organization"}</button>
+      `,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        const nameEl = drawer.querySelector("#d-org-name");
+        const slugEl = drawer.querySelector("#d-org-slug");
+        let slugTouched = isEdit;
+        slugEl.addEventListener("input", () => (slugTouched = true));
+        nameEl.addEventListener("input", () => {
+          if (!slugTouched) slugEl.value = slugify(nameEl.value);
+        });
+        nameEl.focus();
+
+        drawer.querySelector("#drawer-form-org").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const payload = {
+            name: nameEl.value.trim(),
+            slug: slugEl.value.trim(),
+          };
+          try {
+            if (isEdit) {
+              await api(`/api/v1/orgs/${existing.id}`, { method: "PUT", body: payload });
+              toast(`Updated organization "${payload.name}"`, "success");
+            } else {
+              const created = await api("/api/v1/orgs", { method: "POST", body: payload });
+              state.activeOrgId = created.id;
+              toast(`Created organization "${created.name}"`, "success");
+            }
+            closeDrawer();
+            await refreshOrgsAndScope();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+      },
+    });
+  }
+
+  function openCreateProjectDrawer(existing = null) {
+    if (!state.connected) return openAuthModal();
+    if (!state.activeOrgId) return toast("Create or select an organization first", "error");
+    const isEdit = Boolean(existing);
+    openDrawer({
+      title: isEdit ? "Edit Project" : "New Project",
+      bodyHtml: `
+        <form id="drawer-form-project">
+          <div class="field">
+            <label class="field-label" for="d-proj-name">Project Name</label>
+            <input type="text" id="d-proj-name" value="${esc(existing?.name || "")}" placeholder="Core Platform" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-proj-slug">Project Slug</label>
+            <input type="text" id="d-proj-slug" value="${esc(existing?.slug || "")}" placeholder="core-platform" required />
+          </div>
+        </form>
+      `,
+      footHtml: `
+        <button class="btn btn-secondary" type="button" id="d-cancel">Cancel</button>
+        <button class="btn btn-primary" type="submit" form="drawer-form-project">${isEdit ? "Save Changes" : "Create Project"}</button>
+      `,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        const nameEl = drawer.querySelector("#d-proj-name");
+        const slugEl = drawer.querySelector("#d-proj-slug");
+        let slugTouched = isEdit;
+        slugEl.addEventListener("input", () => (slugTouched = true));
+        nameEl.addEventListener("input", () => {
+          if (!slugTouched) slugEl.value = slugify(nameEl.value);
+        });
+        nameEl.focus();
+
+        drawer.querySelector("#drawer-form-project").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const payload = {
+            name: nameEl.value.trim(),
+            slug: slugEl.value.trim(),
+          };
+          try {
+            if (isEdit) {
+              await api(`/api/v1/projects/${existing.id}`, { method: "PUT", body: payload });
+              toast(`Updated project "${payload.name}"`, "success");
+            } else {
+              const created = await api(`/api/v1/orgs/${state.activeOrgId}/projects`, {
+                method: "POST",
+                body: payload,
+              });
+              state.activeProjectId = created.id;
+              toast(`Created project "${created.name}"`, "success");
+            }
+            closeDrawer();
+            await loadOrgScopeData();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+      },
+    });
+  }
+
+  $("btn-new-org").addEventListener("click", () => openCreateOrgDrawer(null));
+  $("btn-new-project").addEventListener("click", () => openCreateProjectDrawer(null));
+
+  // =========================================================================
+  // TAB: Users
+  // =========================================================================
+  function renderUsersTable() {
+    const tbody = $("users-tbody");
+    if (!state.connected || !state.activeOrgId) {
+      tbody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>No organization selected</strong>Connect your Admin API Key to manage users.</td></tr>`;
       return;
     }
 
-    try {
-      const prevRoleProj = rolesSel.value;
-      const prevClientProj = clientsSel.value;
-      state.projects = await api(`/api/v1/orgs/${state.activeOrgId}/projects`);
+    const q = state.userSearchQuery.trim().toLowerCase();
+    const filtered = state.users.filter((u) => {
+      if (state.userFilterStatus === "active" && !u.active) return false;
+      if (state.userFilterStatus === "disabled" && u.active) return false;
+      if (!q) return true;
+      return (
+        (u.email || "").toLowerCase().includes(q) ||
+        (u.username || "").toLowerCase().includes(q) ||
+        (u.display_name || "").toLowerCase().includes(q)
+      );
+    });
 
-      const optsHtml = state.projects.length
-        ? state.projects
-            .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${escapeHtml(p.slug)})</option>`)
-            .join("")
-        : `<option value="">No projects in tenant</option>`;
-
-      rolesSel.innerHTML = optsHtml;
-      clientsSel.innerHTML = optsHtml;
-      if (prevRoleProj && state.projects.some((p) => p.id === prevRoleProj)) rolesSel.value = prevRoleProj;
-      if (prevClientProj && state.projects.some((p) => p.id === prevClientProj)) clientsSel.value = prevClientProj;
-
-      if (state.projects.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="4" class="empty-state">No projects in this organization yet.</td></tr>`;
-      } else {
-        tbody.innerHTML = state.projects
-          .map(
-            (p) => `<tr>
-              <td><strong>${escapeHtml(p.name)}</strong></td>
-              <td class="mono">${escapeHtml(p.slug)}</td>
-              <td class="mono">${escapeHtml(p.id)}</td>
-              <td class="actions-cell">
-                <button type="button" class="icon-btn" data-copy-proj="${escapeHtml(p.id)}" data-tooltip="Copy project UUID" aria-label="Copy project UUID">${ICONS.copy}</button>
-                <button type="button" class="icon-btn danger" data-delete-proj="${escapeHtml(p.id)}" data-proj-name="${escapeHtml(p.name)}" data-tooltip="Delete project, roles, and OAuth clients" aria-label="Delete project">${ICONS.trash}</button>
-              </td>
-            </tr>`
-          )
-          .join("");
-
-        tbody.querySelectorAll("[data-copy-proj]").forEach((btn) => {
-          btn.addEventListener("click", () =>
-            copyText(btn.getAttribute("data-copy-proj"), "Copied project ID.")
-          );
-        });
-        tbody.querySelectorAll("[data-delete-proj]").forEach((btn) => {
-          btn.addEventListener("click", async () => {
-            const id = btn.getAttribute("data-delete-proj");
-            const name = btn.getAttribute("data-proj-name");
-            if (!confirm(`Delete project "${name}" and its roles & OAuth clients?`)) return;
-            try {
-              await api(`/api/v1/projects/${id}`, { method: "DELETE" });
-              toast(`Deleted project "${name}".`, "success");
-              await loadProjects();
-            } catch (err) {
-              toast(err.message, "error");
-            }
-          });
-        });
-      }
-    } catch (err) {
-      toast(err.message, "error");
-    }
-  }
-
-  // Auto-slug helpers
-  document.getElementById("org-name").addEventListener("input", (e) => {
-    const slugEl = document.getElementById("org-slug");
-    if (!slugEl.dataset.touched) slugEl.value = slugify(e.target.value);
-  });
-  document.getElementById("org-slug").addEventListener("input", (e) => {
-    e.target.dataset.touched = e.target.value ? "1" : "";
-  });
-  document.getElementById("proj-name").addEventListener("input", (e) => {
-    const slugEl = document.getElementById("proj-slug");
-    if (!slugEl.dataset.touched) slugEl.value = slugify(e.target.value);
-  });
-  document.getElementById("proj-slug").addEventListener("input", (e) => {
-    e.target.dataset.touched = e.target.value ? "1" : "";
-  });
-
-  document.getElementById("btn-refresh-orgs").addEventListener("click", async () => {
-    await loadOrgs();
-    await loadProjects();
-  });
-
-  document.getElementById("form-create-org").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (!state.connected) return toast("Connect first.", "error");
-    try {
-      const created = await api("/api/v1/orgs", {
-        method: "POST",
-        body: JSON.stringify({
-          name: document.getElementById("org-name").value.trim(),
-          slug: document.getElementById("org-slug").value.trim(),
-        }),
-      });
-      e.target.reset();
-      document.getElementById("org-slug").dataset.touched = "";
-      state.activeOrgId = created.id;
-      toast(`Created organization "${created.name}".`, "success");
-      await loadOrgs();
-      await loadProjects();
-    } catch (err) {
-      toast(err.message, "error");
-    }
-  });
-
-  document.getElementById("form-create-project").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (!state.activeOrgId) return toast("Select or create an organization first.", "error");
-    try {
-      const created = await api(`/api/v1/orgs/${state.activeOrgId}/projects`, {
-        method: "POST",
-        body: JSON.stringify({
-          name: document.getElementById("proj-name").value.trim(),
-          slug: document.getElementById("proj-slug").value.trim(),
-        }),
-      });
-      e.target.reset();
-      document.getElementById("proj-slug").dataset.touched = "";
-      toast(`Created project "${created.name}".`, "success");
-      await loadProjects();
-    } catch (err) {
-      toast(err.message, "error");
-    }
-  });
-
-  // ---- 3. Users ----
-  function renderUsersTable() {
-    const tbody = document.getElementById("users-table");
-    const q = document.getElementById("users-search").value.trim().toLowerCase();
-    const filtered = state.users.filter(
-      (u) => !q || u.email.toLowerCase().includes(q) || u.username.toLowerCase().includes(q)
-    );
-
-    if (filtered.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="6" class="empty-state">No users found.</td></tr>`;
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>No matching users</strong>Adjust filters or click "+ New User" to create an identity.</td></tr>`;
       return;
     }
 
     tbody.innerHTML = filtered
       .map((u) => {
-        const assigned = state.userRoles[u.id] || [];
-        const rolesHtml = assigned.length
-          ? `<div class="role-list">${assigned
+        const roles = state.userRoles[u.id] || [];
+        const rolesHtml = roles.length
+          ? `<div class="role-list">${roles
               .map(
-                (r) => `<span class="role-chip">${escapeHtml(r.name)}<button type="button" class="chip-remove" data-revoke-user="${escapeHtml(u.id)}" data-revoke-role="${escapeHtml(r.id)}" data-tooltip="Revoke role '${escapeHtml(r.name)}' from user" aria-label="Revoke role">&times;</button></span>`
+                (r) => `
+                  <span class="role-chip">
+                    ${esc(r.name)}
+                    <button class="chip-remove" type="button" data-action="revoke-role" data-user-id="${esc(u.id)}" data-role-id="${esc(r.id)}" data-tooltip="Revoke role ${esc(r.name)}" aria-label="Revoke role">×</button>
+                  </span>
+                `
               )
               .join("")}</div>`
-          : `<span class="muted">—</span>`;
-        return `<tr>
-          <td>
-            <div><strong>${escapeHtml(u.email)}</strong></div>
-            ${u.display_name ? `<div class="muted" style="font-size:12px;">${escapeHtml(u.display_name)}</div>` : ""}
-          </td>
-          <td class="mono">${escapeHtml(u.username)}</td>
-          <td>${rolesHtml}</td>
-          <td><span class="badge ${u.active ? "ok" : "warn"}">${u.active ? "active" : "disabled"}</span></td>
-          <td class="mono">${escapeHtml(u.id)}</td>
-          <td class="actions-cell">
-            <button type="button" class="icon-btn ${u.active ? "warn" : "ok"}" data-toggle-user="${escapeHtml(u.id)}" data-active="${u.active ? "1" : "0"}" data-tooltip="${u.active ? "Disable user account" : "Enable user account"}" aria-label="${u.active ? "Disable user" : "Enable user"}">
-              ${u.active ? ICONS.userOff : ICONS.userCheck}
-            </button>
-            <button type="button" class="icon-btn" data-copy-user="${escapeHtml(u.id)}" data-tooltip="Copy user UUID" aria-label="Copy user UUID">${ICONS.copy}</button>
-            <button type="button" class="icon-btn danger" data-delete-user="${escapeHtml(u.id)}" data-user-email="${escapeHtml(u.email)}" data-tooltip="Permanently delete user" aria-label="Delete user">${ICONS.trash}</button>
-          </td>
-        </tr>`;
+          : `<span class="muted">None</span>`;
+
+        const statusBadge = u.active
+          ? `<span class="badge ok"><span class="dot"></span>Active</span>`
+          : `<span class="badge danger"><span class="dot"></span>Disabled</span>`;
+
+        return `
+          <tr>
+            <td>
+              <div class="user-cell">
+                <span class="avatar">${esc(initials(u.display_name || u.email))}</span>
+                <div style="min-width:0;">
+                  <div style="font-weight:600;">${esc(u.email)}</div>
+                  <div class="muted" style="font-size:12px;">${esc(u.display_name || "No display name")}${u.email_verified ? " · Verified" : ""}</div>
+                </div>
+              </div>
+            </td>
+            <td class="mono">${esc(u.username)}</td>
+            <td>${rolesHtml}</td>
+            <td>${statusBadge}</td>
+            <td>
+              <div class="actions-cell">
+                <button class="icon-btn" type="button" data-action="inspect-user" data-id="${esc(u.id)}" data-tooltip="Inspect & edit user">${ICON.eye}</button>
+                <button class="icon-btn ok" type="button" data-action="assign-user-role" data-id="${esc(u.id)}" data-tooltip="Assign RBAC role">${ICON.shieldPlus}</button>
+                <button class="icon-btn ${u.active ? "warn" : "ok"}" type="button" data-action="toggle-user" data-id="${esc(u.id)}" data-tooltip="${u.active ? "Disable account" : "Enable account"}">${u.active ? ICON.userSlash : ICON.userCheck}</button>
+                <button class="icon-btn" type="button" data-action="copy-text" data-val="${esc(u.id)}" data-tooltip="Copy user ID">${ICON.copy}</button>
+                <button class="icon-btn danger" type="button" data-action="delete-user" data-id="${esc(u.id)}" data-tooltip="Delete user">${ICON.trash}</button>
+              </div>
+            </td>
+          </tr>
+        `;
       })
       .join("");
-
-    tbody.querySelectorAll("[data-revoke-role]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const uid = btn.getAttribute("data-revoke-user");
-        const rid = btn.getAttribute("data-revoke-role");
-        try {
-          await api(`/api/v1/users/${uid}/roles/${rid}`, { method: "DELETE" });
-          toast("Role revoked from user.", "success");
-          await loadUsers();
-        } catch (err) {
-          toast(err.message, "error");
-        }
-      });
-    });
-
-    tbody.querySelectorAll("[data-copy-user]").forEach((btn) => {
-      btn.addEventListener("click", () =>
-        copyText(btn.getAttribute("data-copy-user"), "Copied user ID.")
-      );
-    });
-
-    tbody.querySelectorAll("[data-toggle-user]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const id = btn.getAttribute("data-toggle-user");
-        const currentlyActive = btn.getAttribute("data-active") === "1";
-        try {
-          await api(`/api/v1/users/${id}`, {
-            method: "PUT",
-            body: JSON.stringify({ active: !currentlyActive }),
-          });
-          toast(`User ${currentlyActive ? "disabled" : "enabled"}.`, "success");
-          await loadUsers();
-        } catch (err) {
-          toast(err.message, "error");
-        }
-      });
-    });
-
-    tbody.querySelectorAll("[data-delete-user]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const id = btn.getAttribute("data-delete-user");
-        const email = btn.getAttribute("data-user-email");
-        if (!confirm(`Delete user "${email}"?`)) return;
-        try {
-          await api(`/api/v1/users/${id}`, { method: "DELETE" });
-          toast(`Deleted user "${email}".`, "success");
-          await loadUsers();
-        } catch (err) {
-          toast(err.message, "error");
-        }
-      });
-    });
   }
 
-  async function loadUsers() {
-    const assignUserSel = document.getElementById("assign-user-select");
-    if (!state.activeOrgId) {
-      state.users = [];
-      state.userRoles = {};
-      assignUserSel.innerHTML = `<option value="">No users</option>`;
-      renderUsersTable();
-      return;
-    }
-    try {
-      state.users = await api(`/api/v1/orgs/${state.activeOrgId}/users`);
-      const roleEntries = await Promise.all(
-        state.users.map(async (u) => {
-          try {
-            const roles = await api(`/api/v1/users/${u.id}/roles`);
-            return [u.id, roles];
-          } catch {
-            return [u.id, []];
-          }
-        })
-      );
-      state.userRoles = Object.fromEntries(roleEntries);
-      assignUserSel.innerHTML = state.users.length
-        ? state.users
-            .map((u) => `<option value="${escapeHtml(u.id)}">${escapeHtml(u.email)} (${escapeHtml(u.username)})</option>`)
-            .join("")
-        : `<option value="">No users in tenant</option>`;
-      renderUsersTable();
-    } catch (err) {
-      toast(err.message, "error");
-    }
-  }
-
-  document.getElementById("users-search").addEventListener("input", renderUsersTable);
-  document.getElementById("btn-refresh-users").addEventListener("click", loadUsers);
-
-  document.getElementById("form-create-user").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (!state.activeOrgId) return toast("Select an organization first.", "error");
-    const displayName = document.getElementById("user-display-name").value.trim();
-    try {
-      await api(`/api/v1/orgs/${state.activeOrgId}/users`, {
-        method: "POST",
-        body: JSON.stringify({
-          email: document.getElementById("user-email").value.trim(),
-          username: document.getElementById("user-username").value.trim(),
-          display_name: displayName || null,
-          password: document.getElementById("user-password").value,
-          email_verified: true,
-        }),
-      });
-      e.target.reset();
-      toast("User created with Argon2id credential.", "success");
-      await loadUsers();
-    } catch (err) {
-      toast(err.message, "error");
-    }
+  $("user-search").addEventListener("input", (e) => {
+    state.userSearchQuery = e.target.value;
+    renderUsersTable();
   });
 
-  // ---- 4. Roles & RBAC ----
-  async function loadRoles() {
-    const projectId = document.getElementById("roles-project-select").value;
-    const assignRoleSel = document.getElementById("assign-role-select");
-    const tbody = document.getElementById("roles-table");
+  document.querySelectorAll("#user-status-chips .chip-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.userFilterStatus = btn.dataset.userFilter;
+      document
+        .querySelectorAll("#user-status-chips .chip-btn")
+        .forEach((b) => b.classList.toggle("active", b === btn));
+      renderUsersTable();
+    });
+  });
 
-    if (!projectId) {
-      state.roles = [];
-      assignRoleSel.innerHTML = `<option value="">No roles</option>`;
-      tbody.innerHTML = `<tr><td colspan="4" class="empty-state">Create or select a project to manage roles.</td></tr>`;
-      return;
-    }
+  function openCreateUserDrawer() {
+    if (!state.connected) return openAuthModal();
+    if (!state.activeOrgId) return toast("Select an organization first", "error");
+    openDrawer({
+      title: "New User Identity",
+      bodyHtml: `
+        <form id="drawer-form-user">
+          <div class="field">
+            <label class="field-label" for="d-u-email">Email Address</label>
+            <input type="email" id="d-u-email" placeholder="alice@acme.test" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-u-username">Username</label>
+            <input type="text" id="d-u-username" placeholder="alice" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-u-name">Display Name (optional)</label>
+            <input type="text" id="d-u-name" placeholder="Alice Rivera" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-u-password">Initial Password (min 8 chars, Argon2id hashed)</label>
+            <input type="password" id="d-u-password" minlength="8" placeholder="Leave blank for passwordless / passkey-only" />
+          </div>
+          <label class="checkbox-pill">
+            <input type="checkbox" id="d-u-verified" checked />
+            Mark email as verified
+          </label>
+        </form>
+      `,
+      footHtml: `
+        <button class="btn btn-secondary" type="button" id="d-cancel">Cancel</button>
+        <button class="btn btn-primary" type="submit" form="drawer-form-user">Create User</button>
+      `,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        const emailEl = drawer.querySelector("#d-u-email");
+        const userEl = drawer.querySelector("#d-u-username");
+        let userTouched = false;
+        userEl.addEventListener("input", () => (userTouched = true));
+        emailEl.addEventListener("input", () => {
+          if (!userTouched && emailEl.value.includes("@")) {
+            userEl.value = emailEl.value.split("@")[0].replace(/[^a-zA-Z0-9._-]/g, "");
+          }
+        });
+        emailEl.focus();
 
-    try {
-      state.roles = await api(`/api/v1/projects/${projectId}/roles`);
-      assignRoleSel.innerHTML = state.roles.length
-        ? state.roles.map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)}</option>`).join("")
-        : `<option value="">No roles in project</option>`;
-
-      if (state.roles.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="4" class="empty-state">No roles defined in this project.</td></tr>`;
-        return;
-      }
-
-      tbody.innerHTML = state.roles
-        .map(
-          (r) => `<tr>
-            <td><span class="badge blue">${escapeHtml(r.name)}</span></td>
-            <td class="muted">${escapeHtml(r.description || "—")}</td>
-            <td class="mono">${escapeHtml(r.id)}</td>
-            <td class="actions-cell">
-              <button type="button" class="icon-btn" data-copy-role="${escapeHtml(r.id)}" data-tooltip="Copy role UUID" aria-label="Copy role UUID">${ICONS.copy}</button>
-              <button type="button" class="icon-btn danger" data-delete-role="${escapeHtml(r.id)}" data-role-name="${escapeHtml(r.name)}" data-tooltip="Delete role from project" aria-label="Delete role">${ICONS.trash}</button>
-            </td>
-          </tr>`
-        )
-        .join("");
-
-      tbody.querySelectorAll("[data-copy-role]").forEach((btn) => {
-        btn.addEventListener("click", () =>
-          copyText(btn.getAttribute("data-copy-role"), "Copied role ID.")
-        );
-      });
-      tbody.querySelectorAll("[data-delete-role]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const id = btn.getAttribute("data-delete-role");
-          const name = btn.getAttribute("data-role-name");
-          if (!confirm(`Delete role "${name}"?`)) return;
+        drawer.querySelector("#drawer-form-user").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const pwd = drawer.querySelector("#d-u-password").value;
+          const payload = {
+            email: emailEl.value.trim(),
+            username: userEl.value.trim(),
+            display_name: drawer.querySelector("#d-u-name").value.trim() || null,
+            password: pwd ? pwd : null,
+            email_verified: drawer.querySelector("#d-u-verified").checked,
+          };
           try {
-            await api(`/api/v1/roles/${id}`, { method: "DELETE" });
-            toast(`Deleted role "${name}".`, "success");
-            await loadRoles();
+            const created = await api(`/api/v1/orgs/${state.activeOrgId}/users`, {
+              method: "POST",
+              body: payload,
+            });
+            toast(`Created user ${created.email}`, "success");
+            closeDrawer();
+            await loadOrgScopeData();
           } catch (err) {
             toast(err.message, "error");
           }
         });
-      });
-    } catch (err) {
-      toast(err.message, "error");
-    }
+      },
+    });
   }
 
-  document.getElementById("roles-project-select").addEventListener("change", loadRoles);
-
-  document.getElementById("form-create-role").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const projectId = document.getElementById("roles-project-select").value;
-    if (!projectId) return toast("Create a project first.", "error");
-    const desc = document.getElementById("role-desc").value.trim();
-    try {
-      await api(`/api/v1/projects/${projectId}/roles`, {
-        method: "POST",
-        body: JSON.stringify({
-          name: document.getElementById("role-name").value.trim(),
-          description: desc || null,
-        }),
-      });
-      e.target.reset();
-      toast("Role created.", "success");
-      await loadRoles();
-    } catch (err) {
-      toast(err.message, "error");
-    }
-  });
-
-  document.getElementById("form-assign-role").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const userId = document.getElementById("assign-user-select").value;
-    const roleId = document.getElementById("assign-role-select").value;
-    if (!userId || !roleId) return toast("Select both a user and a role.", "error");
-    try {
-      await api(`/api/v1/users/${userId}/roles/${roleId}`, { method: "POST", body: "{}" });
-      toast("Role assigned to user.", "success");
-      await loadUsers();
-    } catch (err) {
-      toast(err.message, "error");
-    }
-  });
-
-  // ---- 5. OAuth 2.1 Clients ----
-  async function loadClients() {
-    const projectId = document.getElementById("clients-project-select").value;
-    const tbody = document.getElementById("clients-table");
-    if (!projectId) {
-      state.clients = [];
-      tbody.innerHTML = `<tr><td colspan="6" class="empty-state">Create or select a project to manage OAuth clients.</td></tr>`;
-      return;
-    }
-
-    try {
-      state.clients = await api(`/api/v1/projects/${projectId}/clients`);
-      if (state.clients.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="6" class="empty-state">No OAuth clients in this project yet.</td></tr>`;
-        return;
-      }
-      tbody.innerHTML = state.clients
-        .map(
-          (c) => `<tr>
-            <td><strong>${escapeHtml(c.name)}</strong></td>
-            <td class="mono">${escapeHtml(c.client_id)}</td>
-            <td><span class="badge ${c.client_type === "confidential" ? "purple" : "ok"}">${escapeHtml(c.client_type)}</span></td>
-            <td class="mono">${escapeHtml((c.allowed_scopes || []).join(" "))}</td>
-            <td class="mono">${escapeHtml((c.grant_types || []).join(", "))}</td>
-            <td class="actions-cell">
-              <button type="button" class="icon-btn" data-copy-cid="${escapeHtml(c.client_id)}" data-tooltip="Copy OAuth client_id" aria-label="Copy client ID">${ICONS.copy}</button>
-              <button type="button" class="icon-btn danger" data-delete-client="${escapeHtml(c.id)}" data-client-name="${escapeHtml(c.name)}" data-tooltip="Delete OAuth 2.1 client" aria-label="Delete OAuth client">${ICONS.trash}</button>
-            </td>
-          </tr>`
-        )
-        .join("");
-
-      tbody.querySelectorAll("[data-copy-cid]").forEach((btn) => {
-        btn.addEventListener("click", () =>
-          copyText(btn.getAttribute("data-copy-cid"), "Copied client_id.")
-        );
-      });
-      tbody.querySelectorAll("[data-delete-client]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const id = btn.getAttribute("data-delete-client");
-          const name = btn.getAttribute("data-client-name");
-          if (!confirm(`Delete OAuth client "${name}"?`)) return;
+  function inspectUserDrawer(user) {
+    const roles = state.userRoles[user.id] || [];
+    openDrawer({
+      title: user.display_name || user.email,
+      bodyHtml: `
+        <div class="kv-list">
+          <div class="kv-row"><span class="k">User ID</span><span class="v mono">${esc(user.id)}</span></div>
+          <div class="kv-row"><span class="k">Email</span><span class="v">${esc(user.email)}</span></div>
+          <div class="kv-row"><span class="k">Username</span><span class="v mono">${esc(user.username)}</span></div>
+          <div class="kv-row"><span class="k">Status</span><span class="v">${user.active ? `<span class="badge ok">Active</span>` : `<span class="badge danger">Disabled</span>`}</span></div>
+          <div class="kv-row"><span class="k">Email Verified</span><span class="v">${user.email_verified ? "Yes" : "No"}</span></div>
+          <div class="kv-row"><span class="k">Created</span><span class="v">${esc(fmtDate(user.created_at))}</span></div>
+          <div class="kv-row"><span class="k">Assigned Roles</span><span class="v">${roles.length ? roles.map((r) => `<span class="badge blue" style="margin-left:4px;">${esc(r.name)}</span>`).join("") : "None"}</span></div>
+        </div>
+        <h4 style="margin:18px 0 10px;font-size:13px;">Update Profile or Reset Password</h4>
+        <form id="drawer-form-edit-user">
+          <div class="field">
+            <label class="field-label" for="d-eu-name">Display Name</label>
+            <input type="text" id="d-eu-name" value="${esc(user.display_name || "")}" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-eu-pwd">New Password (optional, min 8 chars)</label>
+            <input type="password" id="d-eu-pwd" minlength="8" placeholder="Leave blank to keep current password" />
+          </div>
+        </form>
+      `,
+      footHtml: `
+        <button class="btn btn-secondary" type="button" id="d-cancel">Close</button>
+        <button class="btn btn-primary" type="submit" form="drawer-form-edit-user">Save Updates</button>
+      `,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        drawer.querySelector("#drawer-form-edit-user").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const pwd = drawer.querySelector("#d-eu-pwd").value;
+          const payload = {
+            display_name: drawer.querySelector("#d-eu-name").value.trim(),
+            ...(pwd ? { password: pwd } : {}),
+          };
           try {
-            await api(`/api/v1/clients/${id}`, { method: "DELETE" });
-            toast(`Deleted client "${name}".`, "success");
-            await loadClients();
+            await api(`/api/v1/users/${user.id}`, { method: "PUT", body: payload });
+            toast(`Updated ${user.email}`, "success");
+            closeDrawer();
+            await loadOrgScopeData();
           } catch (err) {
             toast(err.message, "error");
           }
         });
-      });
-    } catch (err) {
-      toast(err.message, "error");
-    }
+      },
+    });
   }
 
-  document.getElementById("clients-project-select").addEventListener("change", () => {
-    document.getElementById("created-secret-box").classList.add("hidden");
-    loadClients();
-  });
-  document.getElementById("btn-refresh-clients").addEventListener("click", loadClients);
+  $("btn-new-user").addEventListener("click", openCreateUserDrawer);
 
-  document.getElementById("btn-copy-secret").addEventListener("click", () => {
-    if (state.lastCreatedSecret) copyText(state.lastCreatedSecret, "Copied client_secret.");
-  });
-
-  document.getElementById("form-create-client").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const projectId = document.getElementById("clients-project-select").value;
-    if (!projectId) return toast("Create a project in Orgs & Projects first.", "error");
-
-    const customCid = document.getElementById("client-id-opt").value.trim();
-    const redirects = document
-      .getElementById("client-redirects")
-      .value.split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const scopes = document
-      .getElementById("client-scopes")
-      .value.split(/\s+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const grants = Array.from(document.querySelectorAll('input[name="grant_type"]:checked')).map(
-      (cb) => cb.value
-    );
-
-    if (grants.length === 0) {
-      return toast("Select at least one grant type.", "error");
+  // =========================================================================
+  // TAB: Roles & RBAC
+  // =========================================================================
+  function renderRolesTable() {
+    const tbody = $("roles-tbody");
+    $("roles-total-badge").textContent = `${state.roles.length} role${state.roles.length === 1 ? "" : "s"}`;
+    if (!state.connected || !state.activeProjectId) {
+      tbody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>No project selected</strong>Select or create a project to manage RBAC roles.</td></tr>`;
+      return;
     }
-
-    try {
-      const res = await api(`/api/v1/projects/${projectId}/clients`, {
-        method: "POST",
-        body: JSON.stringify({
-          name: document.getElementById("client-name").value.trim(),
-          client_id: customCid || null,
-          client_type: document.getElementById("client-type").value,
-          redirect_uris: redirects,
-          allowed_scopes: scopes,
-          grant_types: grants,
-        }),
-      });
-
-      const secretBox = document.getElementById("created-secret-box");
-      if (res.client_secret) {
-        state.lastCreatedSecret = res.client_secret;
-        document.getElementById("created-client-secret").textContent =
-          `client_id:     ${res.client.client_id}\nclient_secret: ${res.client_secret}`;
-        secretBox.classList.remove("hidden");
-      } else {
-        state.lastCreatedSecret = "";
-        secretBox.classList.add("hidden");
-      }
-
-      e.target.reset();
-      document.getElementById("client-scopes").value = "openid profile email offline_access";
-      toast(`Created OAuth client "${res.client.name}".`, "success");
-      await loadClients();
-    } catch (err) {
-      toast(err.message, "error");
+    if (!state.roles.length) {
+      tbody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>No roles defined</strong>Click "+ New Role" to define project permissions.</td></tr>`;
+      return;
     }
-  });
+    tbody.innerHTML = state.roles
+      .map(
+        (r) => `
+          <tr>
+            <td><span class="badge blue">${esc(r.name)}</span></td>
+            <td class="muted">${esc(r.description || "—")}</td>
+            <td class="mono muted">${esc(r.id)}</td>
+            <td class="muted">${esc(fmtDate(r.created_at))}</td>
+            <td>
+              <div class="actions-cell">
+                <button class="icon-btn ok" type="button" data-action="assign-specific-role" data-id="${esc(r.id)}" data-tooltip="Assign role to user">${ICON.shieldPlus}</button>
+                <button class="icon-btn" type="button" data-action="copy-text" data-val="${esc(r.id)}" data-tooltip="Copy role ID">${ICON.copy}</button>
+                <button class="icon-btn danger" type="button" data-action="delete-role" data-id="${esc(r.id)}" data-tooltip="Delete role">${ICON.trash}</button>
+              </div>
+            </td>
+          </tr>
+        `
+      )
+      .join("");
+  }
 
-  // ---- 6. Append-Only Audit Logs ----
-  async function loadAudit() {
-    const tbody = document.getElementById("audit-table");
-    const infoEl = document.getElementById("audit-page-info");
-    const btnPrev = document.getElementById("btn-audit-prev");
-    const btnNext = document.getElementById("btn-audit-next");
+  function openCreateRoleDrawer() {
+    if (!state.connected) return openAuthModal();
+    if (!state.activeProjectId) return toast("Select or create a project first", "error");
+    openDrawer({
+      title: "New RBAC Role",
+      bodyHtml: `
+        <form id="drawer-form-role">
+          <div class="field">
+            <label class="field-label" for="d-r-name">Role Name</label>
+            <input type="text" id="d-r-name" placeholder="admin" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-r-desc">Description</label>
+            <textarea id="d-r-desc" rows="3" placeholder="Full administrative access to this project"></textarea>
+          </div>
+        </form>
+      `,
+      footHtml: `
+        <button class="btn btn-secondary" type="button" id="d-cancel">Cancel</button>
+        <button class="btn btn-primary" type="submit" form="drawer-form-role">Create Role</button>
+      `,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        drawer.querySelector("#d-r-name").focus();
+        drawer.querySelector("#drawer-form-role").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          try {
+            const created = await api(`/api/v1/projects/${state.activeProjectId}/roles`, {
+              method: "POST",
+              body: {
+                name: drawer.querySelector("#d-r-name").value.trim(),
+                description: drawer.querySelector("#d-r-desc").value.trim() || null,
+              },
+            });
+            toast(`Created role "${created.name}"`, "success");
+            closeDrawer();
+            await loadProjectScopeData();
+            renderActiveTab();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+      },
+    });
+  }
 
-    if (!state.activeOrgId) {
-      tbody.innerHTML = `<tr><td colspan="4" class="empty-state">Select an organization to view audit logs.</td></tr>`;
+  function openAssignRoleDrawer({ presetUserId = "", presetRoleId = "" } = {}) {
+    if (!state.connected) return openAuthModal();
+    if (!state.users.length) return toast("Create a user in this organization first", "error");
+    if (!state.roles.length) return toast("Create a role in the active project first", "error");
+
+    const userOpts = state.users
+      .map(
+        (u) =>
+          `<option value="${esc(u.id)}" ${u.id === presetUserId ? "selected" : ""}>${esc(u.email)} (${esc(u.username)})</option>`
+      )
+      .join("");
+    const roleOpts = state.roles
+      .map(
+        (r) =>
+          `<option value="${esc(r.id)}" ${r.id === presetRoleId ? "selected" : ""}>${esc(r.name)}</option>`
+      )
+      .join("");
+
+    openDrawer({
+      title: "Assign RBAC Role to User",
+      bodyHtml: `
+        <form id="drawer-form-assign">
+          <div class="field">
+            <label class="field-label" for="d-as-user">Target User</label>
+            <select id="d-as-user" required>${userOpts}</select>
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-as-role">Project Role</label>
+            <select id="d-as-role" required>${roleOpts}</select>
+          </div>
+        </form>
+      `,
+      footHtml: `
+        <button class="btn btn-secondary" type="button" id="d-cancel">Cancel</button>
+        <button class="btn btn-primary" type="submit" form="drawer-form-assign">Assign Role</button>
+      `,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        drawer.querySelector("#drawer-form-assign").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const uid = drawer.querySelector("#d-as-user").value;
+          const rid = drawer.querySelector("#d-as-role").value;
+          try {
+            await api(`/api/v1/users/${uid}/roles/${rid}`, { method: "POST" });
+            toast("Role assigned to user", "success");
+            closeDrawer();
+            await loadAllUserRoles();
+            renderActiveTab();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+      },
+    });
+  }
+
+  $("btn-new-role").addEventListener("click", openCreateRoleDrawer);
+  $("btn-assign-role").addEventListener("click", () => openAssignRoleDrawer());
+
+  // =========================================================================
+  // TAB: OAuth 2.1 Clients
+  // =========================================================================
+  function renderClientsTable() {
+    const tbody = $("clients-tbody");
+    $("clients-total-badge").textContent = `${state.clients.length} client${state.clients.length === 1 ? "" : "s"}`;
+
+    if (!state.connected || !state.activeProjectId) {
+      tbody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>No project selected</strong>Select or create a project to manage OAuth 2.1 clients.</td></tr>`;
+      return;
+    }
+    if (!state.clients.length) {
+      tbody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>No OAuth 2.1 clients registered</strong>Click "+ New OAuth Client" to register an app or AI agent.</td></tr>`;
       return;
     }
 
-    const q = new URLSearchParams({
-      limit: String(state.auditLimit),
-      offset: String(state.auditOffset),
-    });
-    const eventType = document.getElementById("audit-event-filter").value.trim();
-    const actorId = document.getElementById("audit-actor-filter").value.trim();
-    if (eventType) q.set("event_type", eventType);
-    if (actorId) q.set("actor_id", actorId);
-
-    try {
-      const page = await api(`/api/v1/orgs/${state.activeOrgId}/audit-logs?${q.toString()}`);
-      state.auditTotal = page.total;
-
-      if (page.items.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="4" class="empty-state">No audit events match the current filter.</td></tr>`;
-      } else {
-        tbody.innerHTML = page.items
-          .map((row) => {
-            const metaPretty = JSON.stringify(row.metadata);
-            return `<tr>
-              <td class="mono" style="white-space:nowrap;">${escapeHtml(formatTime(row.created_at))}</td>
-              <td><span class="badge ${eventBadgeClass(row.event_type)}">${escapeHtml(row.event_type)}</span></td>
-              <td class="mono">${escapeHtml(row.actor_id || "—")}</td>
-              <td class="mono meta-cell" title="Click to expand/collapse">${escapeHtml(metaPretty)}</td>
-            </tr>`;
+    tbody.innerHTML = state.clients
+      .map((c) => {
+        const isConf = String(c.client_type || "").toLowerCase() === "confidential";
+        const typeBadge = isConf
+          ? `<span class="badge purple">Confidential</span>`
+          : `<span class="badge ok">Public (PKCE)</span>`;
+        const grantsHtml = (c.grant_types || [])
+          .map((g) => {
+            const short = g.includes("token-exchange") ? "token-exchange" : g;
+            return `<span class="badge" style="margin:2px 4px 2px 0;">${esc(short)}</span>`;
           })
           .join("");
 
-        tbody.querySelectorAll(".meta-cell").forEach((cell) => {
-          cell.addEventListener("click", () => cell.classList.toggle("expanded"));
-        });
-      }
-
-      const startIdx = page.total === 0 ? 0 : state.auditOffset + 1;
-      const endIdx = Math.min(state.auditOffset + page.items.length, page.total);
-      infoEl.textContent = `Showing ${startIdx}–${endIdx} of ${page.total} events`;
-      btnPrev.disabled = state.auditOffset <= 0;
-      btnNext.disabled = state.auditOffset + state.auditLimit >= page.total;
-    } catch (err) {
-      toast(err.message, "error");
-    }
+        return `
+          <tr>
+            <td><strong>${esc(c.name)}</strong></td>
+            <td class="mono">${esc(c.client_id)}</td>
+            <td>${typeBadge}</td>
+            <td>${grantsHtml || "—"}</td>
+            <td>
+              <div class="actions-cell">
+                <button class="icon-btn ok" type="button" data-action="inspect-client" data-id="${esc(c.id)}" data-tooltip="Inspect client & copy curl quickstart">${ICON.terminal}</button>
+                <button class="icon-btn" type="button" data-action="copy-text" data-val="${esc(c.client_id)}" data-tooltip="Copy client_id">${ICON.copy}</button>
+                <button class="icon-btn danger" type="button" data-action="delete-client" data-id="${esc(c.id)}" data-tooltip="Delete OAuth client">${ICON.trash}</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
   }
 
-  document.getElementById("form-audit-filter").addEventListener("submit", (e) => {
-    e.preventDefault();
-    state.auditOffset = 0;
-    loadAudit();
-  });
-  document.getElementById("btn-audit-clear").addEventListener("click", () => {
-    document.getElementById("audit-event-filter").value = "";
-    document.getElementById("audit-actor-filter").value = "";
-    state.auditOffset = 0;
-    loadAudit();
-  });
-  document.getElementById("btn-audit-prev").addEventListener("click", () => {
-    state.auditOffset = Math.max(0, state.auditOffset - state.auditLimit);
-    loadAudit();
-  });
-  document.getElementById("btn-audit-next").addEventListener("click", () => {
-    if (state.auditOffset + state.auditLimit < state.auditTotal) {
-      state.auditOffset += state.auditLimit;
-      loadAudit();
-    }
-  });
+  function openCreateClientDrawer() {
+    if (!state.connected) return openAuthModal();
+    if (!state.activeProjectId) return toast("Select or create a project first", "error");
+    openDrawer({
+      title: "New OAuth 2.1 Client",
+      bodyHtml: `
+        <form id="drawer-form-client">
+          <div class="field">
+            <label class="field-label" for="d-c-name">Application Name</label>
+            <input type="text" id="d-c-name" placeholder="Web Dashboard SPA" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-c-id">Custom Client ID (optional)</label>
+            <input type="text" id="d-c-id" placeholder="Leave blank to auto-generate kw_client_…" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-c-type">Client Type</label>
+            <select id="d-c-type">
+              <option value="public">Public (SPA / Mobile — PKCE S256)</option>
+              <option value="confidential">Confidential (Backend / Service / AI Agent)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-c-uris">Redirect URIs (one per line or comma-separated)</label>
+            <textarea id="d-c-uris" rows="2" placeholder="http://localhost:8080/login">http://localhost:8080/login</textarea>
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-c-scopes">Allowed Scopes (space or comma-separated)</label>
+            <input type="text" id="d-c-scopes" value="openid profile email offline_access" />
+          </div>
+          <div class="field">
+            <label class="field-label">Enabled Grant Types</label>
+            <div class="checkbox-grid">
+              <label class="checkbox-pill"><input type="checkbox" name="grant" value="authorization_code" checked />authorization_code</label>
+              <label class="checkbox-pill"><input type="checkbox" name="grant" value="refresh_token" checked />refresh_token</label>
+              <label class="checkbox-pill"><input type="checkbox" name="grant" value="client_credentials" />client_credentials</label>
+              <label class="checkbox-pill"><input type="checkbox" name="grant" value="urn:ietf:params:oauth:grant-type:token-exchange" />RFC 8693 token-exchange</label>
+            </div>
+          </div>
+        </form>
+      `,
+      footHtml: `
+        <button class="btn btn-secondary" type="button" id="d-cancel">Cancel</button>
+        <button class="btn btn-primary" type="submit" form="drawer-form-client">Register Client</button>
+      `,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        drawer.querySelector("#d-c-name").focus();
+        drawer.querySelector("#drawer-form-client").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const uris = drawer
+            .querySelector("#d-c-uris")
+            .value.split(/[\n,]+/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+          const scopes = drawer
+            .querySelector("#d-c-scopes")
+            .value.split(/[\s,]+/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+          const grants = Array.from(
+            drawer.querySelectorAll('input[name="grant"]:checked')
+          ).map((cb) => cb.value);
 
-  // ---- 7. Sandboxed Wasmtime Hooks ----
-  async function loadHooks() {
-    const tbody = document.getElementById("hooks-table");
-    if (!state.activeOrgId) {
-      tbody.innerHTML = `<tr><td colspan="5" class="empty-state">Select an organization to view Wasm hooks.</td></tr>`;
-      return;
-    }
-    try {
-      state.hooks = await api(`/api/v1/orgs/${state.activeOrgId}/hooks`);
-      if (state.hooks.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="5" class="empty-state">No WebAssembly hooks uploaded for this organization.</td></tr>`;
-        return;
-      }
-      tbody.innerHTML = state.hooks
-        .map(
-          (h) => `<tr>
-            <td><strong>${escapeHtml(h.name)}</strong></td>
-            <td><span class="badge purple">${escapeHtml(h.hook_type)}</span></td>
-            <td class="mono">${Number(h.fuel_limit).toLocaleString()} fuel &bull; ${h.timeout_ms}ms</td>
-            <td class="mono">${escapeHtml(formatTime(h.created_at))}</td>
-            <td class="actions-cell">
-              <button type="button" class="icon-btn danger" data-delete-hook="${escapeHtml(h.id)}" data-hook-name="${escapeHtml(h.name)}" data-tooltip="Remove sandboxed Wasm hook" aria-label="Delete Wasm hook">${ICONS.trash}</button>
-            </td>
-          </tr>`
-        )
-        .join("");
-
-      tbody.querySelectorAll("[data-delete-hook]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const id = btn.getAttribute("data-delete-hook");
-          const name = btn.getAttribute("data-hook-name");
-          if (!confirm(`Delete Wasm hook "${name}"?`)) return;
+          const customId = drawer.querySelector("#d-c-id").value.trim();
+          const payload = {
+            name: drawer.querySelector("#d-c-name").value.trim(),
+            ...(customId ? { client_id: customId } : {}),
+            client_type: drawer.querySelector("#d-c-type").value,
+            redirect_uris: uris,
+            allowed_scopes: scopes,
+            grant_types: grants,
+          };
           try {
-            await api(`/api/v1/hooks/${id}`, { method: "DELETE" });
-            toast(`Deleted Wasm hook "${name}".`, "success");
-            await loadHooks();
+            const res = await api(`/api/v1/projects/${state.activeProjectId}/clients`, {
+              method: "POST",
+              body: payload,
+            });
+            toast(`Registered client "${res.client.name}"`, "success");
+            if (res.client_secret) {
+              state.lastCreatedSecret = res.client_secret;
+              $("client-secret-pre").textContent =
+                `client_id:     ${res.client.client_id}\nclient_secret: ${res.client_secret}`;
+              $("client-secret-box").classList.remove("hidden");
+            }
+            closeDrawer();
+            await loadProjectScopeData();
+            renderActiveTab();
           } catch (err) {
             toast(err.message, "error");
           }
         });
-      });
+      },
+    });
+  }
+
+  function inspectClientDrawer(client) {
+    const origin = window.location.origin;
+    const grants = client.grant_types || [];
+    const scopes = (client.allowed_scopes || ["openid"]).join(" ");
+    let snippet = "";
+
+    if (grants.includes("client_credentials")) {
+      snippet = `curl -sS -X POST ${origin}/oauth2/token \\\n  -H "Content-Type: application/x-www-form-urlencoded" \\\n  -d "grant_type=client_credentials" \\\n  -d "client_id=${client.client_id}" \\\n  -d "client_secret=<CLIENT_SECRET>" \\\n  -d "scope=${scopes}"`;
+    } else if (grants.includes("urn:ietf:params:oauth:grant-type:token-exchange")) {
+      snippet = `curl -sS -X POST ${origin}/oauth2/token \\\n  -H "Content-Type: application/x-www-form-urlencoded" \\\n  -d "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" \\\n  -d "client_id=${client.client_id}" \\\n  -d "client_secret=<CLIENT_SECRET>" \\\n  -d "subject_token=<USER_ACCESS_TOKEN>" \\\n  -d "subject_token_type=urn:ietf:params:oauth:token-type:access_token" \\\n  -d "scope=openid profile"`;
+    } else {
+      const redir = client.redirect_uris?.[0] || `${origin}/login`;
+      snippet = `# 1. Start OAuth 2.1 Authorization Code + PKCE S256\n${origin}/oauth2/authorize?response_type=code&client_id=${encodeURIComponent(client.client_id)}&redirect_uri=${encodeURIComponent(redir)}&scope=${encodeURIComponent(scopes)}&code_challenge=<S256_CHALLENGE>&code_challenge_method=S256\n\n# 2. Exchange authorization code for EdDSA JWT\ncurl -sS -X POST ${origin}/oauth2/token \\\n  -d "grant_type=authorization_code" \\\n  -d "client_id=${client.client_id}" \\\n  -d "code=<AUTH_CODE>" \\\n  -d "redirect_uri=${redir}" \\\n  -d "code_verifier=<PKCE_VERIFIER>"`;
+    }
+
+    openDrawer({
+      title: client.name,
+      bodyHtml: `
+        <div class="kv-list">
+          <div class="kv-row"><span class="k">Client ID</span><span class="v mono">${esc(client.client_id)}</span></div>
+          <div class="kv-row"><span class="k">Record ID</span><span class="v mono">${esc(client.id)}</span></div>
+          <div class="kv-row"><span class="k">Type</span><span class="v">${esc(client.client_type)}</span></div>
+          <div class="kv-row"><span class="k">Allowed Scopes</span><span class="v mono">${esc(scopes)}</span></div>
+          <div class="kv-row"><span class="k">Grant Types</span><span class="v mono">${esc(grants.join(", "))}</span></div>
+          <div class="kv-row"><span class="k">Redirect URIs</span><span class="v mono">${esc((client.redirect_uris || []).join("\n") || "None")}</span></div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin:16px 0 8px;">
+          <strong style="font-size:12.5px;">Quickstart Integration Snippet</strong>
+          <button class="btn btn-secondary btn-sm" type="button" id="d-copy-curl">Copy Snippet</button>
+        </div>
+        <pre class="code-box">${esc(snippet)}</pre>
+      `,
+      footHtml: `
+        <button class="btn btn-secondary" type="button" id="d-close">Close</button>
+      `,
+      onMount(drawer) {
+        drawer.querySelector("#d-close").addEventListener("click", closeDrawer);
+        drawer
+          .querySelector("#d-copy-curl")
+          .addEventListener("click", () => copyText(snippet, "Integration snippet copied"));
+      },
+    });
+  }
+
+  $("btn-new-client").addEventListener("click", openCreateClientDrawer);
+  $("btn-copy-secret").addEventListener("click", () => {
+    if (state.lastCreatedSecret) copyText(state.lastCreatedSecret, "Client secret copied");
+  });
+  $("btn-dismiss-secret").addEventListener("click", () => {
+    state.lastCreatedSecret = "";
+    $("client-secret-box").classList.add("hidden");
+  });
+
+  // =========================================================================
+  // TAB: Audit Logs (Read-Only + Quick Category Filters + Slide-Over Inspector)
+  // =========================================================================
+  function matchesAuditCategory(eventType, category) {
+    if (category === "all") return true;
+    const t = String(eventType || "").toLowerCase();
+    switch (category) {
+      case "auth":
+        return t.startsWith("auth.") || t.startsWith("mfa.") || t.startsWith("passkey.") || t.startsWith("flow.");
+      case "oauth":
+        return t.startsWith("oauth.") || t.startsWith("token.") || t.startsWith("client.");
+      case "user":
+        return t.startsWith("user.");
+      case "role":
+        return t.startsWith("role.");
+      case "wasm":
+        return t.startsWith("wasm");
+      case "org":
+        return t.startsWith("org.") || t.startsWith("project.");
+      default:
+        return true;
+    }
+  }
+
+  async function fetchAuditLogs() {
+    if (!state.connected || !state.activeOrgId) return;
+    const params = new URLSearchParams();
+    const limit = state.auditCategory === "all" ? state.auditLimit : 100;
+    params.set("limit", String(limit));
+    params.set("offset", String(state.auditOffset));
+
+    const ev = $("audit-event-filter").value.trim();
+    const actor = $("audit-actor-filter").value.trim();
+    if (ev) params.set("event_type", ev);
+    if (actor) params.set("actor_id", actor);
+
+    try {
+      const page = await api(`/api/v1/orgs/${state.activeOrgId}/audit-logs?${params.toString()}`);
+      state.auditItems = Array.isArray(page?.items) ? page.items : [];
+      state.auditTotal = Number(page?.total ?? state.auditItems.length);
+      updateSidebarCounts();
+      renderAuditTable();
+      renderRecentActivity();
     } catch (err) {
       toast(err.message, "error");
     }
   }
 
-  document.getElementById("btn-refresh-hooks").addEventListener("click", loadHooks);
-  document.getElementById("form-create-hook").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (!state.activeOrgId) return toast("Select an organization first.", "error");
-    const file = document.getElementById("hook-file").files[0];
-    if (!file) return toast("Select a .wasm binary file.", "error");
-    try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const wasm_base64 = uint8ToBase64(bytes);
-      const fuel_limit = parseInt(document.getElementById("hook-fuel").value, 10) || 1000000;
-      const timeout_ms = parseInt(document.getElementById("hook-timeout").value, 10) || 50;
+  function renderAuditTable() {
+    const tbody = $("audit-tbody");
+    if (!state.connected || !state.activeOrgId) {
+      tbody.innerHTML = `<tr><td colspan="6" class="empty-state"><strong>No organization selected</strong>Connect your Admin API Key to inspect immutable audit logs.</td></tr>`;
+      $("audit-page-info").textContent = "Showing 0 of 0";
+      $("btn-audit-prev").disabled = true;
+      $("btn-audit-next").disabled = true;
+      return;
+    }
 
-      await api(`/api/v1/orgs/${state.activeOrgId}/hooks`, {
-        method: "POST",
-        body: JSON.stringify({
-          name: document.getElementById("hook-name").value.trim(),
-          hook_type: document.getElementById("hook-type").value,
-          wasm_base64,
-          fuel_limit,
-          timeout_ms,
-        }),
+    const visible = state.auditItems.filter((item) =>
+      matchesAuditCategory(item.event_type, state.auditCategory)
+    );
+
+    if (!visible.length) {
+      tbody.innerHTML = `<tr><td colspan="6" class="empty-state"><strong>No matching audit events</strong>Try clearing category or exact filters.</td></tr>`;
+    } else {
+      tbody.innerHTML = visible
+        .map((item, idx) => {
+          const tone = eventTone(item.event_type);
+          const metaStr = JSON.stringify(item.metadata || {});
+          const preview = metaStr.length > 64 ? `${metaStr.slice(0, 64)}…` : metaStr;
+          return `
+            <tr class="clickable" data-audit-idx="${idx}">
+              <td class="muted" style="white-space:nowrap;">${esc(fmtDate(item.created_at))}</td>
+              <td><span class="badge ${tone}">${esc(item.event_type)}</span></td>
+              <td class="mono">${esc(item.actor_id || "system")}</td>
+              <td class="mono muted">${esc(item.ip_address || "—")}</td>
+              <td class="mono muted truncate" style="max-width:260px;">${esc(preview)}</td>
+              <td>
+                <div class="actions-cell">
+                  <button class="icon-btn" type="button" data-tooltip="Inspect full audit entry">${ICON.eye}</button>
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join("");
+
+      tbody.querySelectorAll("tr[data-audit-idx]").forEach((tr) => {
+        tr.addEventListener("click", () => {
+          const item = visible[Number(tr.dataset.auditIdx)];
+          if (item) inspectAuditLog(item);
+        });
       });
-      e.target.reset();
-      document.getElementById("hook-fuel").value = "1000000";
-      document.getElementById("hook-timeout").value = "50";
-      toast("Sandboxed Wasm hook uploaded & validated.", "success");
-      await loadHooks();
+    }
+
+    const start = state.auditTotal === 0 ? 0 : state.auditOffset + 1;
+    const end = Math.min(state.auditTotal, state.auditOffset + state.auditItems.length);
+    $("audit-page-info").textContent =
+      state.auditCategory === "all"
+        ? `Showing ${start}–${end} of ${state.auditTotal} immutable entries`
+        : `Showing ${visible.length} filtered entries (from ${state.auditTotal} total)`;
+    $("btn-audit-prev").disabled = state.auditOffset <= 0;
+    $("btn-audit-next").disabled = state.auditOffset + state.auditLimit >= state.auditTotal;
+  }
+
+  function inspectAuditLog(entry) {
+    const jsonStr = JSON.stringify(entry, null, 2);
+    openDrawer({
+      title: `Audit Event · ${entry.event_type}`,
+      bodyHtml: `
+        <div class="kv-list">
+          <div class="kv-row"><span class="k">Entry ID</span><span class="v mono">${esc(entry.id)}</span></div>
+          <div class="kv-row"><span class="k">Event Type</span><span class="v"><span class="badge ${eventTone(entry.event_type)}">${esc(entry.event_type)}</span></span></div>
+          <div class="kv-row"><span class="k">Timestamp</span><span class="v mono">${esc(entry.created_at)}</span></div>
+          <div class="kv-row"><span class="k">Actor ID</span><span class="v mono">${esc(entry.actor_id || "system")}</span></div>
+          <div class="kv-row"><span class="k">IP Address</span><span class="v mono">${esc(entry.ip_address || "—")}</span></div>
+          <div class="kv-row"><span class="k">User Agent</span><span class="v muted">${esc(entry.user_agent || "—")}</span></div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin:14px 0 8px;">
+          <strong style="font-size:12.5px;">Full Immutable Payload</strong>
+          <button class="btn btn-secondary btn-sm" type="button" id="d-copy-audit">Copy JSON</button>
+        </div>
+        <pre class="code-box">${esc(jsonStr)}</pre>
+      `,
+      footHtml: `<button class="btn btn-secondary" type="button" id="d-close">Close</button>`,
+      onMount(drawer) {
+        drawer.querySelector("#d-close").addEventListener("click", closeDrawer);
+        drawer
+          .querySelector("#d-copy-audit")
+          .addEventListener("click", () => copyText(jsonStr, "Audit payload copied"));
+      },
+    });
+  }
+
+  document.querySelectorAll("#audit-category-chips .chip-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      state.auditCategory = btn.dataset.auditCat;
+      state.auditOffset = 0;
+      document
+        .querySelectorAll("#audit-category-chips .chip-btn")
+        .forEach((b) => b.classList.toggle("active", b === btn));
+      await fetchAuditLogs();
+    });
+  });
+
+  $("form-audit-filter").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    state.auditOffset = 0;
+    await fetchAuditLogs();
+  });
+
+  $("btn-audit-reset").addEventListener("click", async () => {
+    $("audit-event-filter").value = "";
+    $("audit-actor-filter").value = "";
+    state.auditCategory = "all";
+    state.auditOffset = 0;
+    document
+      .querySelectorAll("#audit-category-chips .chip-btn")
+      .forEach((b) => b.classList.toggle("active", b.dataset.auditCat === "all"));
+    await fetchAuditLogs();
+  });
+
+  $("btn-audit-prev").addEventListener("click", async () => {
+    state.auditOffset = Math.max(0, state.auditOffset - state.auditLimit);
+    await fetchAuditLogs();
+  });
+
+  $("btn-audit-next").addEventListener("click", async () => {
+    state.auditOffset += state.auditLimit;
+    await fetchAuditLogs();
+  });
+
+  $("btn-export-audit").addEventListener("click", () => {
+    if (!state.auditItems.length) return toast("No audit entries to export", "info");
+    const blob = new Blob([JSON.stringify(state.auditItems, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `keyward-audit-logs-${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast("Exported audit logs JSON", "success");
+  });
+
+  // =========================================================================
+  // TAB: Sandboxed Wasm Hooks
+  // =========================================================================
+  function renderHooksTable() {
+    const tbody = $("hooks-tbody");
+    $("hooks-total-badge").textContent = `${state.hooks.length} hook${state.hooks.length === 1 ? "" : "s"}`;
+
+    if (!state.connected || !state.activeOrgId) {
+      tbody.innerHTML = `<tr><td colspan="6" class="empty-state"><strong>No organization selected</strong>Connect your Admin API Key to manage Wasmtime hooks.</td></tr>`;
+      return;
+    }
+    if (!state.hooks.length) {
+      tbody.innerHTML = `<tr><td colspan="6" class="empty-state"><strong>No Wasm hooks deployed</strong>Click "+ Upload Wasm Hook" to deploy a sandboxed .wasm module.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = state.hooks
+      .map(
+        (h) => `
+          <tr>
+            <td><strong>${esc(h.name)}</strong></td>
+            <td><span class="badge purple">${esc(h.hook_type)}</span></td>
+            <td class="mono">${Number(h.fuel_limit || 0).toLocaleString()}</td>
+            <td class="mono">${esc(h.timeout_ms)} ms</td>
+            <td>${h.enabled ? `<span class="badge ok"><span class="dot"></span>Enabled</span>` : `<span class="badge warn">Disabled</span>`}</td>
+            <td>
+              <div class="actions-cell">
+                <button class="icon-btn" type="button" data-action="inspect-hook" data-id="${esc(h.id)}" data-tooltip="Inspect Wasm hook">${ICON.eye}</button>
+                <button class="icon-btn" type="button" data-action="copy-text" data-val="${esc(h.id)}" data-tooltip="Copy hook ID">${ICON.copy}</button>
+                <button class="icon-btn danger" type="button" data-action="delete-hook" data-id="${esc(h.id)}" data-tooltip="Delete Wasm hook">${ICON.trash}</button>
+              </div>
+            </td>
+          </tr>
+        `
+      )
+      .join("");
+  }
+
+  function openUploadHookDrawer() {
+    if (!state.connected) return openAuthModal();
+    if (!state.activeOrgId) return toast("Select an organization first", "error");
+    openDrawer({
+      title: "Upload Sandboxed Wasm Hook",
+      bodyHtml: `
+        <form id="drawer-form-hook">
+          <div class="field">
+            <label class="field-label" for="d-h-name">Hook Name</label>
+            <input type="text" id="d-h-name" placeholder="plan-tier-claim-enricher" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-h-type">Lifecycle Trigger Point</label>
+            <select id="d-h-type">
+              <option value="pre_token_issue">pre_token_issue (JWT claim enrichment / deny)</option>
+              <option value="post_login">post_login (Post-authentication policy)</option>
+              <option value="on_user_created">on_user_created (User provisioning hook)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-h-file">Compiled .wasm Binary</label>
+            <input type="file" id="d-h-file" accept=".wasm,application/wasm" required />
+            <p class="muted mono" id="d-h-file-info" style="font-size:11.5px;margin:5px 0 0;">No file selected · Zero network/FS access inside Wasmtime</p>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label class="field-label" for="d-h-fuel">Fuel Limit</label>
+              <input type="number" id="d-h-fuel" value="1000000" min="1000" max="50000000" />
+            </div>
+            <div class="field">
+              <label class="field-label" for="d-h-timeout">Timeout (ms)</label>
+              <input type="number" id="d-h-timeout" value="100" min="5" max="1000" />
+            </div>
+          </div>
+          <label class="checkbox-pill">
+            <input type="checkbox" id="d-h-enabled" checked />
+            Enable hook immediately on upload
+          </label>
+        </form>
+      `,
+      footHtml: `
+        <button class="btn btn-secondary" type="button" id="d-cancel">Cancel</button>
+        <button class="btn btn-primary" type="submit" form="drawer-form-hook">Deploy Hook</button>
+      `,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        const fileEl = drawer.querySelector("#d-h-file");
+        fileEl.addEventListener("change", () => {
+          const f = fileEl.files?.[0];
+          drawer.querySelector("#d-h-file-info").textContent = f
+            ? `${f.name} · ${(f.size / 1024).toFixed(1)} KB`
+            : "No file selected";
+        });
+        drawer.querySelector("#d-h-name").focus();
+
+        drawer.querySelector("#drawer-form-hook").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const file = fileEl.files?.[0];
+          if (!file) return toast("Please select a .wasm binary", "error");
+          try {
+            const buf = new Uint8Array(await file.arrayBuffer());
+            const wasmBase64 = bytesToBase64(buf);
+            const created = await api(`/api/v1/orgs/${state.activeOrgId}/hooks`, {
+              method: "POST",
+              body: {
+                name: drawer.querySelector("#d-h-name").value.trim(),
+                hook_type: drawer.querySelector("#d-h-type").value,
+                wasm_base64: wasmBase64,
+                enabled: drawer.querySelector("#d-h-enabled").checked,
+                fuel_limit: Number(drawer.querySelector("#d-h-fuel").value) || 1000000,
+                timeout_ms: Number(drawer.querySelector("#d-h-timeout").value) || 100,
+              },
+            });
+            toast(`Deployed Wasm hook "${created.name}"`, "success");
+            closeDrawer();
+            await loadOrgScopeData();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+      },
+    });
+  }
+
+  function inspectHookDrawer(hook) {
+    const cleanMeta = {
+      id: hook.id,
+      org_id: hook.org_id,
+      name: hook.name,
+      hook_type: hook.hook_type,
+      enabled: hook.enabled,
+      fuel_limit: hook.fuel_limit,
+      timeout_ms: hook.timeout_ms,
+      created_at: hook.created_at,
+      updated_at: hook.updated_at,
+    };
+    openDrawer({
+      title: `Wasm Hook · ${hook.name}`,
+      bodyHtml: `
+        <div class="kv-list">
+          <div class="kv-row"><span class="k">Hook ID</span><span class="v mono">${esc(hook.id)}</span></div>
+          <div class="kv-row"><span class="k">Trigger Point</span><span class="v"><span class="badge purple">${esc(hook.hook_type)}</span></span></div>
+          <div class="kv-row"><span class="k">Fuel Budget</span><span class="v mono">${Number(hook.fuel_limit || 0).toLocaleString()} ops</span></div>
+          <div class="kv-row"><span class="k">Timeout</span><span class="v mono">${esc(hook.timeout_ms)} ms</span></div>
+          <div class="kv-row"><span class="k">Status</span><span class="v">${hook.enabled ? "Enabled" : "Disabled"}</span></div>
+        </div>
+        <pre class="code-box">${esc(JSON.stringify(cleanMeta, null, 2))}</pre>
+      `,
+      footHtml: `<button class="btn btn-secondary" type="button" id="d-close">Close</button>`,
+      onMount(drawer) {
+        drawer.querySelector("#d-close").addEventListener("click", closeDrawer);
+      },
+    });
+  }
+
+  $("btn-new-hook").addEventListener("click", openUploadHookDrawer);
+
+  // =========================================================================
+  // Delegated Table Action Handler (All Icon Buttons & Role Revoke Chips)
+  // =========================================================================
+  document.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-action]");
+    if (!btn) return;
+    e.stopPropagation();
+
+    const action = btn.dataset.action;
+    const id = btn.dataset.id;
+
+    try {
+      switch (action) {
+        case "copy-text":
+          await copyText(btn.dataset.val || "", "Copied to clipboard");
+          break;
+
+        case "scope-org":
+          state.activeOrgId = id;
+          state.activeProjectId = "";
+          state.auditOffset = 0;
+          await loadOrgScopeData();
+          toast("Switched active organization scope", "info");
+          break;
+
+        case "edit-org": {
+          const org = state.orgs.find((o) => o.id === id);
+          if (org) openCreateOrgDrawer(org);
+          break;
+        }
+
+        case "delete-org": {
+          const org = state.orgs.find((o) => o.id === id);
+          if (!org) break;
+          const ok = await confirmDialog({
+            title: `Delete "${org.name}"?`,
+            message:
+              "This permanently removes the organization, its projects, users, roles, OAuth clients, and Wasm hooks.",
+            confirmText: "Delete Organization",
+          });
+          if (!ok) break;
+          await api(`/api/v1/orgs/${id}`, { method: "DELETE" });
+          toast(`Deleted organization "${org.name}"`, "success");
+          await refreshOrgsAndScope();
+          break;
+        }
+
+        case "scope-project":
+          state.activeProjectId = id;
+          renderProjectSelectors();
+          await loadProjectScopeData();
+          switchTab("clients");
+          break;
+
+        case "edit-project": {
+          const proj = state.projects.find((p) => p.id === id);
+          if (proj) openCreateProjectDrawer(proj);
+          break;
+        }
+
+        case "delete-project": {
+          const proj = state.projects.find((p) => p.id === id);
+          if (!proj) break;
+          const ok = await confirmDialog({
+            title: `Delete project "${proj.name}"?`,
+            message: "All roles and OAuth 2.1 clients under this project will be deleted.",
+            confirmText: "Delete Project",
+          });
+          if (!ok) break;
+          await api(`/api/v1/projects/${id}`, { method: "DELETE" });
+          toast(`Deleted project "${proj.name}"`, "success");
+          await loadOrgScopeData();
+          break;
+        }
+
+        case "inspect-user": {
+          const u = state.users.find((x) => x.id === id);
+          if (u) inspectUserDrawer(u);
+          break;
+        }
+
+        case "assign-user-role":
+          openAssignRoleDrawer({ presetUserId: id });
+          break;
+
+        case "revoke-role": {
+          const uid = btn.dataset.userId;
+          const rid = btn.dataset.roleId;
+          await api(`/api/v1/users/${uid}/roles/${rid}`, { method: "DELETE" });
+          toast("Role revoked from user", "success");
+          await loadAllUserRoles();
+          renderUsersTable();
+          break;
+        }
+
+        case "toggle-user": {
+          const u = state.users.find((x) => x.id === id);
+          if (!u) break;
+          await api(`/api/v1/users/${id}`, {
+            method: "PUT",
+            body: { active: !u.active },
+          });
+          toast(
+            `${u.email} ${u.active ? "disabled" : "re-enabled"}`,
+            "success"
+          );
+          await loadOrgScopeData();
+          break;
+        }
+
+        case "delete-user": {
+          const u = state.users.find((x) => x.id === id);
+          if (!u) break;
+          const ok = await confirmDialog({
+            title: `Delete user "${u.email}"?`,
+            message: "This revokes active sessions and permanently removes the user account.",
+            confirmText: "Delete User",
+          });
+          if (!ok) break;
+          await api(`/api/v1/users/${id}`, { method: "DELETE" });
+          toast(`Deleted user ${u.email}`, "success");
+          await loadOrgScopeData();
+          break;
+        }
+
+        case "assign-specific-role":
+          openAssignRoleDrawer({ presetRoleId: id });
+          break;
+
+        case "delete-role": {
+          const r = state.roles.find((x) => x.id === id);
+          if (!r) break;
+          const ok = await confirmDialog({
+            title: `Delete role "${r.name}"?`,
+            message: "This removes the role and revokes it from all assigned users.",
+            confirmText: "Delete Role",
+          });
+          if (!ok) break;
+          await api(`/api/v1/roles/${id}`, { method: "DELETE" });
+          toast(`Deleted role "${r.name}"`, "success");
+          await Promise.all([loadProjectScopeData(), loadAllUserRoles()]);
+          renderActiveTab();
+          break;
+        }
+
+        case "inspect-client": {
+          const c = state.clients.find((x) => x.id === id);
+          if (c) inspectClientDrawer(c);
+          break;
+        }
+
+        case "delete-client": {
+          const c = state.clients.find((x) => x.id === id);
+          if (!c) break;
+          const ok = await confirmDialog({
+            title: `Delete OAuth client "${c.name}"?`,
+            message: `Client ID "${c.client_id}" will immediately stop issuing tokens.`,
+            confirmText: "Delete Client",
+          });
+          if (!ok) break;
+          await api(`/api/v1/clients/${id}`, { method: "DELETE" });
+          toast(`Deleted OAuth client "${c.name}"`, "success");
+          await loadProjectScopeData();
+          renderActiveTab();
+          break;
+        }
+
+        case "inspect-hook": {
+          const h = state.hooks.find((x) => x.id === id);
+          if (h) inspectHookDrawer(h);
+          break;
+        }
+
+        case "delete-hook": {
+          const h = state.hooks.find((x) => x.id === id);
+          if (!h) break;
+          const ok = await confirmDialog({
+            title: `Delete Wasm hook "${h.name}"?`,
+            message: `This immediately detaches "${h.name}" from ${h.hook_type}.`,
+            confirmText: "Delete Hook",
+          });
+          if (!ok) break;
+          await api(`/api/v1/hooks/${id}`, { method: "DELETE" });
+          toast(`Deleted Wasm hook "${h.name}"`, "success");
+          await loadOrgScopeData();
+          break;
+        }
+      }
     } catch (err) {
       toast(err.message, "error");
     }
   });
 
-  // ---- Boot ----
-  (async function init() {
-    await loadOverview();
-    const saved = sessionStorage.getItem("keyward_admin_token");
-    if (saved) {
-      await connectWithToken(saved, true);
+  // =========================================================================
+  // Command Palette (Cmd+K / Ctrl+K)
+  // =========================================================================
+  function buildCommandItems() {
+    const items = [
+      { label: "Go to Overview", sub: "Navigation", run: () => switchTab("overview") },
+      { label: "Go to Organizations & Projects", sub: "Navigation", run: () => switchTab("orgs") },
+      { label: "Go to Users", sub: "Navigation", run: () => switchTab("users") },
+      { label: "Go to Roles & RBAC", sub: "Navigation", run: () => switchTab("roles") },
+      { label: "Go to OAuth 2.1 Clients", sub: "Navigation", run: () => switchTab("clients") },
+      { label: "Go to Immutable Audit Logs", sub: "Navigation", run: () => switchTab("audit") },
+      { label: "Go to Sandboxed Wasm Hooks", sub: "Navigation", run: () => switchTab("hooks") },
+      { label: "Create New Organization", sub: "Action", run: () => openCreateOrgDrawer(null) },
+      { label: "Create New Project", sub: "Action", run: () => openCreateProjectDrawer(null) },
+      { label: "Create New User", sub: "Action", run: () => openCreateUserDrawer() },
+      { label: "Create New RBAC Role", sub: "Action", run: () => openCreateRoleDrawer() },
+      { label: "Assign Role to User", sub: "Action", run: () => openAssignRoleDrawer() },
+      { label: "Register OAuth 2.1 Client", sub: "Action", run: () => openCreateClientDrawer() },
+      { label: "Upload Sandboxed Wasm Hook", sub: "Action", run: () => openUploadHookDrawer() },
+      {
+        label: "Toggle Dark / Light Theme",
+        sub: "Appearance",
+        run: () => $("btn-theme").click(),
+      },
+      {
+        label: state.connected ? "Manage Admin API Connection" : "Connect Admin API Key",
+        sub: "Security",
+        run: () => openAuthModal(),
+      },
+    ];
+
+    state.orgs.forEach((o) => {
+      items.push({
+        label: `Switch Tenant → ${o.name}`,
+        sub: `org:${o.slug}`,
+        run: async () => {
+          state.activeOrgId = o.id;
+          state.activeProjectId = "";
+          await loadOrgScopeData();
+          toast(`Switched to ${o.name}`, "info");
+        },
+      });
+    });
+
+    state.users.forEach((u) => {
+      items.push({
+        label: `Inspect User · ${u.email}`,
+        sub: `@${u.username}`,
+        run: () => {
+          switchTab("users");
+          inspectUserDrawer(u);
+        },
+      });
+    });
+
+    state.clients.forEach((c) => {
+      items.push({
+        label: `Inspect Client · ${c.name}`,
+        sub: c.client_id,
+        run: () => {
+          switchTab("clients");
+          inspectClientDrawer(c);
+        },
+      });
+    });
+
+    return items;
+  }
+
+  function renderCmdList(query = "") {
+    const q = query.trim().toLowerCase();
+    const all = buildCommandItems();
+    state.cmdFiltered = q
+      ? all.filter(
+          (i) =>
+            i.label.toLowerCase().includes(q) || i.sub.toLowerCase().includes(q)
+        )
+      : all;
+    state.cmdSelectedIdx = 0;
+
+    const list = $("cmd-list");
+    if (!state.cmdFiltered.length) {
+      list.innerHTML = `<div class="empty-state" style="padding:24px;">No matching commands or resources</div>`;
+      return;
     }
-  })();
+
+    list.innerHTML = state.cmdFiltered
+      .slice(0, 14)
+      .map(
+        (item, idx) => `
+          <button class="cmd-item ${idx === 0 ? "selected" : ""}" type="button" data-cmd-idx="${idx}">
+            <span>${esc(item.label)}</span>
+            <span class="cmd-item-sub">${esc(item.sub)}</span>
+          </button>
+        `
+      )
+      .join("");
+
+    list.querySelectorAll(".cmd-item").forEach((el) => {
+      el.addEventListener("click", () => executeCmdIndex(Number(el.dataset.cmdIdx)));
+    });
+  }
+
+  function executeCmdIndex(idx) {
+    const item = state.cmdFiltered[idx];
+    if (!item) return;
+    closeCmdPalette();
+    item.run();
+  }
+
+  function openCmdPalette() {
+    $("cmd-input").value = "";
+    renderCmdList("");
+    $("cmd-modal").classList.remove("hidden");
+    setTimeout(() => $("cmd-input").focus(), 20);
+  }
+
+  function closeCmdPalette() {
+    $("cmd-modal").classList.add("hidden");
+  }
+
+  $("btn-cmd").addEventListener("click", openCmdPalette);
+  $("cmd-modal").addEventListener("click", (e) => {
+    if (e.target === $("cmd-modal")) closeCmdPalette();
+  });
+  $("cmd-input").addEventListener("input", (e) => renderCmdList(e.target.value));
+  $("cmd-input").addEventListener("keydown", (e) => {
+    const max = Math.min(state.cmdFiltered.length, 14) - 1;
+    if (max < 0) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      state.cmdSelectedIdx = Math.min(max, state.cmdSelectedIdx + 1);
+      updateCmdHighlight();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      state.cmdSelectedIdx = Math.max(0, state.cmdSelectedIdx - 1);
+      updateCmdHighlight();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      executeCmdIndex(state.cmdSelectedIdx);
+    }
+  });
+
+  function updateCmdHighlight() {
+    $("cmd-list")
+      .querySelectorAll(".cmd-item")
+      .forEach((el, i) => el.classList.toggle("selected", i === state.cmdSelectedIdx));
+  }
+
+  // Global Keyboard Shortcuts
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if ($("cmd-modal").classList.contains("hidden")) {
+        openCmdPalette();
+      } else {
+        closeCmdPalette();
+      }
+      return;
+    }
+    if (e.key === "Escape") {
+      if (!$("confirm-modal").classList.contains("hidden")) return resolveConfirm(false);
+      if (!$("cmd-modal").classList.contains("hidden")) return closeCmdPalette();
+      if (!$("auth-modal").classList.contains("hidden")) return closeAuthModal();
+      if (!$("drawer-backdrop").classList.contains("hidden")) return closeDrawer();
+    }
+  });
+
+  // =========================================================================
+  // Boot
+  // =========================================================================
+  async function init() {
+    const savedTheme = localStorage.getItem("keyward_admin_theme") || "dark";
+    applyTheme(savedTheme);
+
+    const savedRail = localStorage.getItem("keyward_admin_rail");
+    if (savedRail === "collapsed") applyRailCollapsed(true);
+
+    updateAuthUI();
+    await loadPublicTelemetry();
+
+    if (state.token) {
+      await connectWithKey(state.token, true);
+    }
+  }
+
+  init();
 })();

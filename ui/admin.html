@@ -1,433 +1,756 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Admin Console — Keyward</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Keyward Admin — Identity Control Plane</title>
   <link rel="icon" type="image/svg+xml" href="/assets/logo.svg" />
   <link rel="stylesheet" href="/assets/admin.css" />
 </head>
 <body>
-  <div class="admin-shell">
-    <!-- Left Navigation Sidebar -->
-    <aside class="sidebar">
-      <a href="/" class="brand">
-        <img src="/assets/logo.svg" alt="Keyward" class="brand-logo" />
-        <span>Keyward Admin</span>
-      </a>
+  <div class="app-shell" id="app-shell">
+    <!-- Left Navigation Rail -->
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="rail-head">
+        <a href="/" class="brand" title="Keyward Product Home">
+          <img src="/assets/logo.svg" alt="Keyward Logo" class="brand-logo" />
+          <span class="brand-text">
+            <span>Keyward Admin</span>
+            <span class="version-tag">v0.1</span>
+          </span>
+        </a>
+        <button class="icon-btn" id="btn-collapse-rail" type="button" data-tooltip="Collapse sidebar" aria-label="Collapse sidebar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <path d="M9 3v18" />
+            <path d="m15 9-3 3 3 3" />
+          </svg>
+        </button>
+      </div>
 
-      <div class="nav-section-label">Platform</div>
-      <button class="nav-btn active" data-tab="overview">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
-        Overview
-      </button>
-      <button class="nav-btn" data-tab="orgs">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/></svg>
-        Orgs &amp; Projects
-      </button>
-
-      <div class="nav-section-label">Identity &amp; Access</div>
-      <button class="nav-btn" data-tab="users">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-        Users
-      </button>
-      <button class="nav-btn" data-tab="roles">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-        Roles &amp; RBAC
-      </button>
-      <button class="nav-btn" data-tab="clients">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-        OAuth 2.1 Clients
-      </button>
-
-      <div class="nav-section-label">Security &amp; Runtime</div>
-      <button class="nav-btn" data-tab="audit">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-        Audit Logs
-      </button>
-      <button class="nav-btn" data-tab="hooks">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 9h6v6H9z"/></svg>
-        Wasm Hooks
+      <div class="nav-group">Platform</div>
+      <button class="nav-item active" type="button" data-tab="overview">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="7" height="9" rx="1.5" />
+          <rect x="14" y="3" width="7" height="5" rx="1.5" />
+          <rect x="14" y="12" width="7" height="9" rx="1.5" />
+          <rect x="3" y="16" width="7" height="5" rx="1.5" />
+        </svg>
+        <span class="nav-label">Overview</span>
       </button>
 
-      <div class="sidebar-footer">
-        <a href="/login?org_slug=acme" class="sidebar-link"><span>Default Login UI</span><span>&rarr;</span></a>
-        <a href="/docs" class="sidebar-link"><span>Documentation</span><span>&rarr;</span></a>
-        <a href="/" class="sidebar-link"><span>Project Website</span><span>&rarr;</span></a>
+      <div class="nav-group">Directory</div>
+      <button class="nav-item" type="button" data-tab="orgs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 21h18" />
+          <path d="M5 21V7l8-4v18" />
+          <path d="M19 21V11l-6-4" />
+          <path d="M9 9v.01M9 13v.01M9 17v.01" />
+        </svg>
+        <span class="nav-label">Orgs &amp; Projects</span>
+        <span class="nav-count" id="count-orgs">—</span>
+      </button>
+
+      <button class="nav-item" type="button" data-tab="users">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+        </svg>
+        <span class="nav-label">Users</span>
+        <span class="nav-count" id="count-users">—</span>
+      </button>
+
+      <button class="nav-item" type="button" data-tab="roles">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          <path d="m9 12 2 2 4-4" />
+        </svg>
+        <span class="nav-label">Roles &amp; RBAC</span>
+        <span class="nav-count" id="count-roles">—</span>
+      </button>
+
+      <div class="nav-group">Protocol &amp; Security</div>
+      <button class="nav-item" type="button" data-tab="clients">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4" />
+        </svg>
+        <span class="nav-label">OAuth 2.1 Clients</span>
+        <span class="nav-count" id="count-clients">—</span>
+      </button>
+
+      <button class="nav-item" type="button" data-tab="audit">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+          <polyline points="14 2 14 8 20 8" />
+          <line x1="8" y1="13" x2="16" y2="13" />
+          <line x1="8" y1="17" x2="13" y2="17" />
+        </svg>
+        <span class="nav-label">Audit Logs</span>
+        <span class="nav-count" id="count-audit">—</span>
+      </button>
+
+      <button class="nav-item" type="button" data-tab="hooks">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="12 2 2 7 12 12 22 7 12 2" />
+          <polyline points="2 17 12 22 22 17" />
+          <polyline points="2 12 12 17 22 12" />
+        </svg>
+        <span class="nav-label">Wasm Hooks</span>
+        <span class="nav-count" id="count-hooks">—</span>
+      </button>
+
+      <div class="rail-footer">
+        <a href="/login?org_slug=acme" class="rail-link" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+            <polyline points="10 17 15 12 10 7" />
+            <line x1="15" y1="12" x2="3" y2="12" />
+          </svg>
+          <span class="rail-footer-label">Hosted Login Portal</span>
+        </a>
+        <a href="/docs" class="rail-link" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+            <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+          </svg>
+          <span class="rail-footer-label">Developer Docs</span>
+        </a>
+        <a href="/" class="rail-link">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10" />
+            <line x1="2" y1="12" x2="22" y2="12" />
+            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+          </svg>
+          <span class="rail-footer-label">Product Website</span>
+        </a>
       </div>
     </aside>
 
     <!-- Main Column -->
     <div class="main-col">
-      <!-- Top Control Bar -->
+      <!-- Sticky Topbar -->
       <header class="topbar">
         <div class="topbar-left">
-          <div class="tenant-switcher">
-            <span>Tenant</span>
+          <button class="icon-btn hidden" id="btn-expand-rail" type="button" data-tooltip="Expand sidebar" aria-label="Expand sidebar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <path d="M9 3v18" />
+              <path d="m14 9 3 3-3 3" />
+            </svg>
+          </button>
+
+          <nav class="breadcrumb" aria-label="Breadcrumb">
+            <span>Control Plane</span>
+            <span class="breadcrumb-sep">/</span>
+            <span class="breadcrumb-current" id="breadcrumb-current">Overview</span>
+          </nav>
+
+          <div class="tenant-select-wrap" title="Active Organization Scope">
+            <span class="tenant-dot" id="tenant-dot"></span>
             <select id="global-org-select" aria-label="Active Organization">
-              <option value="">Not connected</option>
+              <option value="">No organization selected</option>
             </select>
           </div>
-          <span id="conn-pill" class="conn-pill locked">
-            <span class="conn-dot"></span>
-            <span id="conn-pill-text">Not Connected</span>
-          </span>
         </div>
 
         <div class="topbar-right">
-          <form id="form-connect" class="auth-bar">
-            <input id="admin-token" type="password" placeholder="Admin Bearer Token (dev-admin-secret)" autocomplete="off" />
-            <button id="btn-connect" type="submit" class="sm">Connect</button>
-            <button id="btn-disconnect" type="button" class="secondary sm hidden">Disconnect</button>
-          </form>
+          <button class="cmd-trigger" id="btn-cmd" type="button" aria-label="Open Command Palette">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <span>Quick search…</span>
+            <span class="kbd">⌘K</span>
+          </button>
+
+          <button class="icon-btn" id="btn-refresh" type="button" data-tooltip="Sync active view" aria-label="Refresh">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="23 4 23 10 17 10" />
+              <polyline points="1 20 1 14 7 14" />
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+            </svg>
+          </button>
+
+          <button class="icon-btn" id="btn-theme" type="button" data-tooltip="Switch to light mode" aria-label="Toggle theme">
+            <svg id="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="5" />
+              <line x1="12" y1="1" x2="12" y2="3" />
+              <line x1="12" y1="21" x2="12" y2="23" />
+              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+              <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+              <line x1="1" y1="12" x2="3" y2="12" />
+              <line x1="21" y1="12" x2="23" y2="12" />
+              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+              <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+            </svg>
+            <svg id="theme-icon-moon" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+          </button>
+
+          <button class="status-btn locked" id="btn-auth-status" type="button">
+            <span class="status-dot"></span>
+            <span id="auth-status-label">Connect Admin Key</span>
+          </button>
         </div>
       </header>
 
+      <!-- Workspace Canvas -->
       <main class="content">
-        <div id="locked-banner" class="locked-banner">
-          <span><strong>Authentication required for management APIs.</strong> Enter your <code>KEYWARD_ADMIN_API_KEY</code> (default dev: <code>dev-admin-secret</code>) in the top-right bar and click <strong>Connect</strong>.</span>
+        <!-- Disconnected Auth Banner -->
+        <div class="auth-notice" id="auth-notice">
+          <div>
+            <strong>Admin API Key required for tenant management</strong>
+            <p>Connect with your <span class="mono">KEYWARD_ADMIN_API_KEY</span> to manage organizations, users, RBAC roles, OAuth 2.1 clients, audit logs, and Wasm hooks.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-primary btn-sm" id="btn-open-auth-banner" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+              </svg>
+              Connect Console
+            </button>
+          </div>
         </div>
 
-        <!-- 1. Overview -->
+        <!-- ==================== TAB: OVERVIEW ==================== -->
         <section id="tab-overview">
-          <div class="page-head">
+          <div class="page-header">
             <div>
-              <h1>Cluster Overview</h1>
-              <p>Live health telemetry, cryptographic signing keys, and OIDC discovery metadata.</p>
+              <h1>Security &amp; Identity Overview</h1>
+              <p>Real-time cluster telemetry, cryptographic signing posture, and live multi-tenant topology.</p>
             </div>
-            <div class="actions-cell">
-              <button id="btn-refresh-overview" type="button" class="secondary">Refresh Telemetry</button>
-              <button id="btn-rotate-key" type="button">Rotate Signing Key</button>
+            <div class="header-actions">
+              <button class="btn btn-secondary" id="btn-rotate-key" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4" />
+                </svg>
+                Rotate Signing Key
+              </button>
+              <button class="btn btn-primary" id="btn-overview-new-user" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="5" x2="12" y2="19" />
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                New User
+              </button>
             </div>
           </div>
 
+          <!-- 4 KPI Cards -->
           <div class="kpi-grid">
             <div class="kpi-card">
-              <div class="kpi-label">Cluster Health</div>
-              <div id="kpi-health" class="kpi-value">—</div>
-              <div id="kpi-db-latency" class="kpi-sub">Checking /readyz...</div>
+              <div class="kpi-top">
+                <span class="kpi-title">Cluster Readiness</span>
+                <span class="kpi-icon ok" id="kpi-health-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+                  </svg>
+                </span>
+              </div>
+              <div class="kpi-body">
+                <div class="kpi-val" id="kpi-health">Checking…</div>
+              </div>
+              <div class="kpi-foot" id="kpi-health-foot">Probing /readyz…</div>
             </div>
+
             <div class="kpi-card">
-              <div class="kpi-label">Active Signing Key</div>
-              <div id="kpi-kid" class="kpi-value mono" style="font-size:15px; padding-top:6px;">—</div>
-              <div id="kpi-jwks-count" class="kpi-sub">Loading JWKS...</div>
+              <div class="kpi-top">
+                <span class="kpi-title">Security Posture</span>
+                <span class="kpi-icon blue">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  </svg>
+                </span>
+              </div>
+              <div class="kpi-body">
+                <div>
+                  <div class="kpi-val" id="kpi-posture-score">—</div>
+                  <div class="kpi-foot" id="kpi-posture-label">PKCE S256 · EdDSA · Audit</div>
+                </div>
+                <div class="gauge-wrap" aria-hidden="true">
+                  <svg viewBox="0 0 44 44">
+                    <circle class="gauge-bg" cx="22" cy="22" r="18"></circle>
+                    <circle class="gauge-fg" id="posture-gauge-arc" cx="22" cy="22" r="18" stroke-dasharray="113.1" stroke-dashoffset="113.1"></circle>
+                  </svg>
+                </div>
+              </div>
             </div>
+
             <div class="kpi-card">
-              <div class="kpi-label">Organizations</div>
-              <div id="kpi-orgs" class="kpi-value">—</div>
-              <div class="kpi-sub">Connect admin key to load</div>
+              <div class="kpi-top">
+                <span class="kpi-title">Active Signing Key</span>
+                <span class="kpi-icon violet">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                  </svg>
+                </span>
+              </div>
+              <div class="kpi-body">
+                <div class="kpi-val sm-mono" id="kpi-kid">—</div>
+              </div>
+              <div class="kpi-foot" id="kpi-jwks-count">Loading JWKS keyring…</div>
             </div>
+
             <div class="kpi-card">
-              <div class="kpi-label">Audit Events (Active Org)</div>
-              <div id="kpi-audit" class="kpi-value">—</div>
-              <div class="kpi-sub">Append-only immutable trail</div>
+              <div class="kpi-top">
+                <span class="kpi-title">Tenant Footprint</span>
+                <span class="kpi-icon blue">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                    <circle cx="9" cy="7" r="4" />
+                    <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                    <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                  </svg>
+                </span>
+              </div>
+              <div class="kpi-body">
+                <div class="kpi-val" id="kpi-footprint">—</div>
+              </div>
+              <div class="kpi-foot" id="kpi-footprint-sub">Connect Admin Key to load tenants</div>
             </div>
           </div>
 
-          <div class="grid-2">
-            <div class="card">
-              <div class="card-head">
-                <h2>Readiness Probe (<code>/readyz</code>)</h2>
-                <span id="overview-ready-badge" class="badge">checking</span>
+          <!-- Topology Graph + Live Security Activity Feed -->
+          <div class="grid-overview">
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Identity &amp; Access Topology</h2>
+                <span class="badge blue" id="topo-tenant-badge">No tenant active</span>
               </div>
-              <pre id="readyz-out" class="json">Loading...</pre>
+              <div class="panel-body">
+                <div class="topo-stage">
+                  <svg class="topo-svg" id="topo-svg" viewBox="0 0 640 220" role="img" aria-label="Multi-tenant Identity Topology Graph">
+                    <defs>
+                      <linearGradient id="gradBlue" x1="0" y1="0" x2="1" y2="1">
+                        <stop offset="0%" stop-color="#3b82f6" />
+                        <stop offset="100%" stop-color="#22d3ee" />
+                      </linearGradient>
+                      <linearGradient id="gradEmerald" x1="0" y1="0" x2="1" y2="1">
+                        <stop offset="0%" stop-color="#10b981" />
+                        <stop offset="100%" stop-color="#34d399" />
+                      </linearGradient>
+                      <linearGradient id="gradViolet" x1="0" y1="0" x2="1" y2="1">
+                        <stop offset="0%" stop-color="#8b5cf6" />
+                        <stop offset="100%" stop-color="#60a5fa" />
+                      </linearGradient>
+                    </defs>
+
+                    <!-- Animated dashed edges -->
+                    <path class="topo-edge" d="M 118 110 C 175 110, 185 52, 245 52" fill="none" />
+                    <path class="topo-edge" d="M 118 110 C 175 110, 185 168, 245 168" fill="none" />
+                    <path class="topo-edge" d="M 395 52 C 442 52, 448 52, 488 52" fill="none" />
+                    <path class="topo-edge" d="M 395 168 C 442 168, 448 168, 488 168" fill="none" />
+                    <path class="topo-edge" d="M 395 52 C 440 85, 445 140, 488 168" fill="none" />
+
+                    <!-- Node 1: Tenant Org -->
+                    <g class="topo-node" data-jump="orgs" style="cursor:pointer;">
+                      <rect x="14" y="76" width="108" height="68" rx="12" fill="var(--surface)" stroke="url(#gradBlue)" stroke-width="1.6" />
+                      <text x="28" y="99" fill="var(--muted)" font-size="10" font-weight="600" letter-spacing="0.06em">TENANT ORG</text>
+                      <text x="28" y="120" fill="var(--text)" font-size="13.5" font-weight="700" id="topo-org-name">—</text>
+                      <text x="28" y="135" fill="#60a5fa" font-size="10.5" font-family="ui-monospace,monospace" id="topo-org-count">0 orgs</text>
+                    </g>
+
+                    <!-- Node 2: Projects & Clients -->
+                    <g class="topo-node" data-jump="clients" style="cursor:pointer;">
+                      <rect x="245" y="18" width="150" height="68" rx="12" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.4" />
+                      <text x="259" y="40" fill="var(--muted)" font-size="10" font-weight="600" letter-spacing="0.06em">PROJECTS &amp; CLIENTS</text>
+                      <text x="259" y="61" fill="var(--text)" font-size="14" font-weight="700" id="topo-projects-val">0 projects</text>
+                      <text x="259" y="76" fill="#34d399" font-size="10.5" font-family="ui-monospace,monospace" id="topo-clients-val">0 OAuth 2.1 clients</text>
+                    </g>
+
+                    <!-- Node 3: Users & RBAC -->
+                    <g class="topo-node" data-jump="users" style="cursor:pointer;">
+                      <rect x="245" y="134" width="150" height="68" rx="12" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.4" />
+                      <text x="259" y="156" fill="var(--muted)" font-size="10" font-weight="600" letter-spacing="0.06em">IDENTITIES &amp; RBAC</text>
+                      <text x="259" y="177" fill="var(--text)" font-size="14" font-weight="700" id="topo-users-val">0 users</text>
+                      <text x="259" y="192" fill="#60a5fa" font-size="10.5" font-family="ui-monospace,monospace" id="topo-roles-val">0 project roles</text>
+                    </g>
+
+                    <!-- Node 4: JWKS / Tokens -->
+                    <g class="topo-node" data-jump="overview" style="cursor:pointer;">
+                      <rect x="488" y="18" width="138" height="68" rx="12" fill="var(--surface)" stroke="url(#gradEmerald)" stroke-width="1.5" />
+                      <text x="502" y="40" fill="var(--muted)" font-size="10" font-weight="600" letter-spacing="0.06em">OIDC &amp; JWKS</text>
+                      <text x="502" y="61" fill="var(--text)" font-size="13.5" font-weight="700" id="topo-jwks-val">EdDSA / ES256</text>
+                      <text x="502" y="76" fill="#34d399" font-size="10.5" font-family="ui-monospace,monospace" id="topo-kid-short">kid: —</text>
+                    </g>
+
+                    <!-- Node 5: Wasmtime Sandbox -->
+                    <g class="topo-node" data-jump="hooks" style="cursor:pointer;">
+                      <rect x="488" y="134" width="138" height="68" rx="12" fill="var(--surface)" stroke="url(#gradViolet)" stroke-width="1.5" />
+                      <text x="502" y="156" fill="var(--muted)" font-size="10" font-weight="600" letter-spacing="0.06em">WASMTIME HOOKS</text>
+                      <text x="502" y="177" fill="var(--text)" font-size="14" font-weight="700" id="topo-hooks-val">0 hooks</text>
+                      <text x="502" y="192" fill="#a78bfa" font-size="10.5" font-family="ui-monospace,monospace">Fuel-metered</text>
+                    </g>
+                  </svg>
+                </div>
+              </div>
             </div>
-            <div class="card">
-              <div class="card-head">
-                <h2>Public JWKS (<code>/.well-known/jwks.json</code>)</h2>
-                <a href="/.well-known/jwks.json" target="_blank" class="mono">Raw JSON &nearr;</a>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Recent Security Activity</h2>
+                <button class="btn btn-secondary btn-sm" id="btn-view-all-audit" type="button">View all</button>
               </div>
-              <pre id="jwks-out" class="json">Loading...</pre>
+              <div class="panel-body flush">
+                <div class="activity-list" id="recent-activity-list">
+                  <div class="empty-state">
+                    <strong>No recent activity loaded</strong>
+                    Connect your Admin API Key to stream immutable audit events.
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
-          <div class="card">
-            <div class="card-head">
-              <h2>OIDC Discovery (<code>/.well-known/openid-configuration</code>)</h2>
-              <a href="/.well-known/openid-configuration" target="_blank" class="mono">Raw JSON &nearr;</a>
+          <!-- Tabbed Telemetry Code Card -->
+          <div class="panel">
+            <div class="panel-head">
+              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                <h2>System Telemetry &amp; Discovery</h2>
+                <div class="sub-tabs" role="tablist">
+                  <button class="sub-tab active" type="button" data-telemetry="readyz">/readyz</button>
+                  <button class="sub-tab" type="button" data-telemetry="jwks">JWKS Keyring</button>
+                  <button class="sub-tab" type="button" data-telemetry="discovery">OIDC Discovery</button>
+                </div>
+              </div>
+              <button class="btn btn-secondary btn-sm" id="btn-copy-telemetry" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                </svg>
+                Copy JSON
+              </button>
             </div>
-            <pre id="discovery-out" class="json">Loading...</pre>
+            <div class="panel-body">
+              <pre class="code-box" id="telemetry-json">Loading…</pre>
+            </div>
           </div>
         </section>
 
-        <!-- 2. Organizations & Projects -->
+        <!-- ==================== TAB: ORGS & PROJECTS ==================== -->
         <section id="tab-orgs" class="hidden">
-          <div class="page-head">
+          <div class="page-header">
             <div>
               <h1>Organizations &amp; Projects</h1>
-              <p>Manage B2B tenant boundaries and application project namespaces.</p>
+              <p>Hierarchical B2B multi-tenancy: isolate users, applications, roles, and Wasm hooks per tenant.</p>
+            </div>
+            <div class="header-actions">
+              <button class="btn btn-secondary" id="btn-new-project" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="5" x2="12" y2="19" />
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                New Project
+              </button>
+              <button class="btn btn-primary" id="btn-new-org" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="5" x2="12" y2="19" />
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                New Organization
+              </button>
             </div>
           </div>
 
-          <div class="grid-2">
-            <div class="card">
-              <div class="card-head"><h2>Create Organization</h2></div>
-              <form id="form-create-org" class="form-row">
-                <div><label for="org-name">Organization Name</label><input id="org-name" placeholder="Acme Corp" required /></div>
-                <div><label for="org-slug">Slug</label><input id="org-slug" placeholder="acme" required /></div>
-                <div><button type="submit">Create Org</button></div>
-              </form>
-            </div>
-
-            <div class="card">
-              <div class="card-head"><h2>Create Project (in Active Tenant)</h2></div>
-              <form id="form-create-project" class="form-row">
-                <div><label for="proj-name">Project Name</label><input id="proj-name" placeholder="Core Platform" required /></div>
-                <div><label for="proj-slug">Slug</label><input id="proj-slug" placeholder="core-platform" required /></div>
-                <div><button type="submit">Create Project</button></div>
-              </form>
-            </div>
-          </div>
-
-          <div class="card">
-            <div class="card-head">
+          <div class="panel">
+            <div class="panel-head">
               <h2>Organizations</h2>
-              <button id="btn-refresh-orgs" type="button" class="secondary sm">Refresh</button>
+              <span class="badge" id="orgs-total-badge">0 organizations</span>
             </div>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Name</th><th>Slug</th><th>Organization ID</th><th>Actions</th></tr></thead>
-                <tbody id="orgs-table"><tr><td colspan="4" class="empty-state">Connect with your Admin Bearer Token to view organizations.</td></tr></tbody>
-              </table>
+            <div class="panel-body flush">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Organization</th>
+                      <th>Slug</th>
+                      <th>Organization ID</th>
+                      <th>Created</th>
+                      <th class="align-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="orgs-tbody"></tbody>
+                </table>
+              </div>
             </div>
           </div>
 
-          <div class="card">
-            <div class="card-head">
-              <h2>Projects in Active Tenant</h2>
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Projects in <span class="mono" id="projects-org-name">—</span></h2>
+              <span class="badge" id="projects-total-badge">0 projects</span>
             </div>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Name</th><th>Slug</th><th>Project ID</th><th>Actions</th></tr></thead>
-                <tbody id="projects-table"><tr><td colspan="4" class="empty-state">Select an organization to view projects.</td></tr></tbody>
-              </table>
+            <div class="panel-body flush">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Project Name</th>
+                      <th>Slug</th>
+                      <th>Project ID</th>
+                      <th>Created</th>
+                      <th class="align-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="projects-tbody"></tbody>
+                </table>
+              </div>
             </div>
           </div>
         </section>
 
-        <!-- 3. Users -->
+        <!-- ==================== TAB: USERS ==================== -->
         <section id="tab-users" class="hidden">
-          <div class="page-head">
+          <div class="page-header">
             <div>
               <h1>Users</h1>
-              <p>Manage end-user accounts (Argon2id credentials), activation status, and role assignments.</p>
+              <p>Manage tenant identities, Argon2id credentials, account status, and RBAC role memberships.</p>
             </div>
-            <input id="users-search" type="search" placeholder="Filter by email or username..." style="width:260px;" />
+            <div class="header-actions">
+              <button class="btn btn-primary" id="btn-new-user" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="5" x2="12" y2="19" />
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                New User
+              </button>
+            </div>
           </div>
 
-          <div class="card">
-            <div class="card-head"><h2>Create User</h2></div>
-            <form id="form-create-user" class="form-row">
-              <div><label for="user-email">Email</label><input id="user-email" type="email" placeholder="jane@acme.test" required /></div>
-              <div><label for="user-username">Username</label><input id="user-username" placeholder="jane" required /></div>
-              <div><label for="user-display-name">Display Name</label><input id="user-display-name" placeholder="Jane Doe" /></div>
-              <div><label for="user-password">Password (min 8 chars)</label><input id="user-password" type="password" minlength="8" required /></div>
-              <div><button type="submit">Create User</button></div>
-            </form>
-          </div>
-
-          <div class="card">
-            <div class="card-head">
-              <h2>Directory</h2>
-              <button id="btn-refresh-users" type="button" class="secondary sm">Refresh</button>
+          <div class="panel">
+            <div class="toolbar">
+              <div class="filter-chips" id="user-status-chips">
+                <button class="chip-btn active" type="button" data-user-filter="all">All</button>
+                <button class="chip-btn" type="button" data-user-filter="active">Active</button>
+                <button class="chip-btn" type="button" data-user-filter="disabled">Disabled</button>
+              </div>
+              <div style="width:min(280px, 100%);">
+                <input type="search" id="user-search" placeholder="Filter by email, username, or name…" />
+              </div>
             </div>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>User</th><th>Username</th><th>Roles</th><th>Status</th><th>User ID</th><th>Actions</th></tr></thead>
-                <tbody id="users-table"><tr><td colspan="6" class="empty-state">Connect and select an organization to view users.</td></tr></tbody>
-              </table>
+            <div class="panel-body flush">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Identity</th>
+                      <th>Username</th>
+                      <th>Assigned Roles</th>
+                      <th>Status</th>
+                      <th class="align-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="users-tbody"></tbody>
+                </table>
+              </div>
             </div>
           </div>
         </section>
 
-        <!-- 4. Roles & RBAC -->
+        <!-- ==================== TAB: ROLES & RBAC ==================== -->
         <section id="tab-roles" class="hidden">
-          <div class="page-head">
+          <div class="page-header">
             <div>
-              <h1>Roles &amp; RBAC Assignments</h1>
-              <p>Define project-scoped roles (included in issued JWT claims) and assign them to users.</p>
+              <h1>Roles &amp; RBAC</h1>
+              <p>Define project-scoped authorization roles and grant memberships emitted into OIDC token claims.</p>
             </div>
-            <div style="min-width:220px;">
-              <label for="roles-project-select">Project</label>
-              <select id="roles-project-select"></select>
-            </div>
-          </div>
-
-          <div class="grid-2">
-            <div class="card">
-              <div class="card-head"><h2>Create Role</h2></div>
-              <form id="form-create-role" class="form-row">
-                <div><label for="role-name">Role Name</label><input id="role-name" placeholder="billing_admin" required /></div>
-                <div><label for="role-desc">Description</label><input id="role-desc" placeholder="Can manage invoices" /></div>
-                <div><button type="submit">Create Role</button></div>
-              </form>
-            </div>
-
-            <div class="card">
-              <div class="card-head"><h2>Assign Role to User</h2></div>
-              <form id="form-assign-role" class="form-row">
-                <div><label for="assign-user-select">User</label><select id="assign-user-select"></select></div>
-                <div><label for="assign-role-select">Role</label><select id="assign-role-select"></select></div>
-                <div><button type="submit">Assign Role</button></div>
-              </form>
+            <div class="header-actions">
+              <select id="roles-project-select" style="width:auto;min-width:190px;" aria-label="Select Project for Roles"></select>
+              <button class="btn btn-secondary" id="btn-assign-role" type="button">Assign to User</button>
+              <button class="btn btn-primary" id="btn-new-role" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="5" x2="12" y2="19" />
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                New Role
+              </button>
             </div>
           </div>
 
-          <div class="card">
-            <div class="card-head"><h2>Project Roles</h2></div>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Role Name</th><th>Description</th><th>Role ID</th><th>Actions</th></tr></thead>
-                <tbody id="roles-table"><tr><td colspan="4" class="empty-state">Select a project to view roles.</td></tr></tbody>
-              </table>
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Project Roles</h2>
+              <span class="badge" id="roles-total-badge">0 roles</span>
+            </div>
+            <div class="panel-body flush">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Role Name</th>
+                      <th>Description</th>
+                      <th>Role ID</th>
+                      <th>Created</th>
+                      <th class="align-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="roles-tbody"></tbody>
+                </table>
+              </div>
             </div>
           </div>
         </section>
 
-        <!-- 5. OAuth 2.1 Clients -->
+        <!-- ==================== TAB: OAUTH 2.1 CLIENTS ==================== -->
         <section id="tab-clients" class="hidden">
-          <div class="page-head">
+          <div class="page-header">
             <div>
-              <h1>OAuth 2.1 Clients</h1>
-              <p>Register public PKCE apps, confidential M2M services, and RFC 8693 AI Agent clients.</p>
+              <h1>OAuth 2.1 &amp; OIDC Clients</h1>
+              <p>Register PKCE S256 applications, machine-to-machine services, and RFC 8693 AI agent delegation clients.</p>
             </div>
-            <div style="min-width:220px;">
-              <label for="clients-project-select">Project</label>
-              <select id="clients-project-select"></select>
-            </div>
-          </div>
-
-          <div class="card">
-            <div class="card-head"><h2>Create OAuth Client</h2></div>
-            <form id="form-create-client">
-              <div class="form-row">
-                <div><label for="client-name">Client Name</label><input id="client-name" placeholder="Acme Dashboard" required /></div>
-                <div><label for="client-id-opt">Custom Client ID (optional)</label><input id="client-id-opt" placeholder="auto-generated if blank" /></div>
-                <div>
-                  <label for="client-type">Client Type</label>
-                  <select id="client-type">
-                    <option value="public">public (PKCE S256)</option>
-                    <option value="confidential">confidential (client_secret)</option>
-                  </select>
-                </div>
-              </div>
-              <div class="form-row" style="margin-top:12px;">
-                <div><label for="client-redirects">Redirect URIs (comma-separated)</label><input id="client-redirects" placeholder="http://localhost:3000/callback" /></div>
-                <div><label for="client-scopes">Allowed Scopes (space-separated)</label><input id="client-scopes" value="openid profile email offline_access" /></div>
-              </div>
-              <div style="margin-top:12px;">
-                <label>Allowed Grant Types</label>
-                <div class="checkbox-group">
-                  <label class="checkbox-chip"><input type="checkbox" name="grant_type" value="authorization_code" checked /> authorization_code</label>
-                  <label class="checkbox-chip"><input type="checkbox" name="grant_type" value="refresh_token" checked /> refresh_token</label>
-                  <label class="checkbox-chip"><input type="checkbox" name="grant_type" value="client_credentials" /> client_credentials</label>
-                  <label class="checkbox-chip"><input type="checkbox" name="grant_type" value="urn:ietf:params:oauth:grant-type:token-exchange" /> token-exchange (RFC 8693)</label>
-                </div>
-              </div>
-              <div style="margin-top:14px;">
-                <button type="submit">Create OAuth Client</button>
-              </div>
-            </form>
-
-            <div id="created-secret-box" class="secret-callout hidden">
-              <div class="secret-callout-head">
-                <span>Confidential Client Created — Copy Secret Now (Shown Once)</span>
-                <button id="btn-copy-secret" type="button" class="secondary sm">Copy Secret</button>
-              </div>
-              <pre id="created-client-secret" class="json"></pre>
+            <div class="header-actions">
+              <select id="clients-project-select" style="width:auto;min-width:190px;" aria-label="Select Project for Clients"></select>
+              <button class="btn btn-primary" id="btn-new-client" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="5" x2="12" y2="19" />
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                New OAuth Client
+              </button>
             </div>
           </div>
 
-          <div class="card">
-            <div class="card-head">
-              <h2>Registered Clients</h2>
-              <button id="btn-refresh-clients" type="button" class="secondary sm">Refresh</button>
+          <!-- One-time Client Secret Callout -->
+          <div class="secret-callout hidden" id="client-secret-box">
+            <div class="secret-callout-head">
+              <span>One-Time Confidential Client Secret — Copy now, this will not be shown again</span>
+              <div class="header-actions">
+                <button class="btn btn-secondary btn-sm" id="btn-copy-secret" type="button">Copy Secret</button>
+                <button class="btn btn-secondary btn-sm" id="btn-dismiss-secret" type="button">Dismiss</button>
+              </div>
             </div>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Name</th><th>Client ID</th><th>Type</th><th>Scopes</th><th>Grants</th><th>Actions</th></tr></thead>
-                <tbody id="clients-table"><tr><td colspan="6" class="empty-state">Select a project to view OAuth clients.</td></tr></tbody>
-              </table>
+            <pre class="code-box" id="client-secret-pre"></pre>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Registered Applications</h2>
+              <span class="badge" id="clients-total-badge">0 clients</span>
+            </div>
+            <div class="panel-body flush">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Application</th>
+                      <th>Client ID</th>
+                      <th>Type</th>
+                      <th>Grant Types</th>
+                      <th class="align-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="clients-tbody"></tbody>
+                </table>
+              </div>
             </div>
           </div>
         </section>
 
-        <!-- 6. Append-Only Audit Logs -->
+        <!-- ==================== TAB: AUDIT LOGS ==================== -->
         <section id="tab-audit" class="hidden">
-          <div class="page-head">
+          <div class="page-header">
             <div>
               <h1>Immutable Audit Logs</h1>
-              <p>Database-enforced append-only security log. Rows cannot be updated or deleted.</p>
+              <p>Cryptographically enforced append-only audit stream. Rows cannot be updated or deleted at the database layer.</p>
             </div>
-            <span class="badge ok">Append-Only Enforced</span>
+            <div class="header-actions">
+              <span class="badge ok"><span class="dot"></span>Append-Only Enforced</span>
+              <button class="btn btn-secondary btn-sm" id="btn-export-audit" type="button">Export JSON</button>
+            </div>
           </div>
 
-          <div class="card">
-            <form id="form-audit-filter" class="form-row" style="margin-bottom: 14px;">
-              <div><label for="audit-event-filter">Event Type</label><input id="audit-event-filter" placeholder="e.g. oauth.token_issued" /></div>
-              <div><label for="audit-actor-filter">Actor ID</label><input id="audit-actor-filter" placeholder="User ID, client_id, or admin_api_key" /></div>
-              <div style="display:flex; gap:8px;">
-                <button type="submit">Filter</button>
-                <button id="btn-audit-clear" type="button" class="secondary">Reset</button>
+          <div class="panel">
+            <div class="toolbar">
+              <div class="filter-chips" id="audit-category-chips">
+                <button class="chip-btn active" type="button" data-audit-cat="all">All</button>
+                <button class="chip-btn" type="button" data-audit-cat="auth">Auth</button>
+                <button class="chip-btn" type="button" data-audit-cat="oauth">OAuth &amp; Tokens</button>
+                <button class="chip-btn" type="button" data-audit-cat="user">Users</button>
+                <button class="chip-btn" type="button" data-audit-cat="role">RBAC</button>
+                <button class="chip-btn" type="button" data-audit-cat="wasm">Wasm</button>
+                <button class="chip-btn" type="button" data-audit-cat="org">Orgs</button>
               </div>
-            </form>
-
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Timestamp</th><th>Event</th><th>Actor</th><th>Metadata (click to expand)</th></tr></thead>
-                <tbody id="audit-table"><tr><td colspan="4" class="empty-state">Connect and select an organization to query audit logs.</td></tr></tbody>
-              </table>
+              <form id="form-audit-filter" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <input type="text" id="audit-event-filter" placeholder="Exact event_type…" style="width:170px;" />
+                <input type="text" id="audit-actor-filter" placeholder="Actor ID…" style="width:150px;" />
+                <button class="btn btn-secondary btn-sm" type="submit">Filter</button>
+                <button class="btn btn-secondary btn-sm" id="btn-audit-reset" type="button">Reset</button>
+              </form>
             </div>
 
-            <div class="pagination">
-              <span id="audit-page-info">Showing 0 of 0</span>
-              <div class="actions-cell">
-                <button id="btn-audit-prev" type="button" class="secondary sm" disabled>&larr; Previous</button>
-                <button id="btn-audit-next" type="button" class="secondary sm" disabled>Next &rarr;</button>
+            <div class="panel-body flush">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Timestamp</th>
+                      <th>Event</th>
+                      <th>Actor</th>
+                      <th>Client IP</th>
+                      <th>Metadata Preview</th>
+                      <th class="align-right">Inspect</th>
+                    </tr>
+                  </thead>
+                  <tbody id="audit-tbody"></tbody>
+                </table>
+              </div>
+              <div class="pagination">
+                <span id="audit-page-info">Showing 0 of 0</span>
+                <div class="header-actions">
+                  <button class="btn btn-secondary btn-sm" id="btn-audit-prev" type="button" disabled>Previous</button>
+                  <button class="btn btn-secondary btn-sm" id="btn-audit-next" type="button" disabled>Next</button>
+                </div>
               </div>
             </div>
           </div>
         </section>
 
-        <!-- 7. Sandboxed Wasmtime Hooks -->
+        <!-- ==================== TAB: WASM HOOKS ==================== -->
         <section id="tab-hooks" class="hidden">
-          <div class="page-head">
+          <div class="page-header">
             <div>
               <h1>Sandboxed Wasmtime Hooks</h1>
-              <p>Zero-import WebAssembly plugins with CPU fuel caps, 4 MiB memory limit, and epoch timeout enforcement.</p>
+              <p>Extend JWT issuance and login lifecycle with zero-trust, fuel-metered WebAssembly modules.</p>
             </div>
-            <a href="/docs#wasm-hooks" class="btn secondary sm">ABI Guide &rarr;</a>
+            <div class="header-actions">
+              <a href="/docs#wasm-hooks" target="_blank" rel="noopener" class="btn btn-secondary">ABI Guide →</a>
+              <button class="btn btn-primary" id="btn-new-hook" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="17 8 12 3 7 8" />
+                  <line x1="12" y1="3" x2="12" y2="15" />
+                </svg>
+                Upload Wasm Hook
+              </button>
+            </div>
           </div>
 
-          <div class="card">
-            <div class="card-head"><h2>Upload WebAssembly Hook</h2></div>
-            <form id="form-create-hook" class="form-row">
-              <div><label for="hook-name">Hook Name</label><input id="hook-name" placeholder="inject-tenant-tier" required /></div>
-              <div>
-                <label for="hook-type">Lifecycle Event</label>
-                <select id="hook-type">
-                  <option value="pre_token_issue">pre_token_issue (JWT claims)</option>
-                  <option value="post_login">post_login (allow/deny policy)</option>
-                  <option value="on_user_created">on_user_created</option>
-                </select>
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Deployed Organization Hooks</h2>
+              <span class="badge purple" id="hooks-total-badge">0 hooks</span>
+            </div>
+            <div class="panel-body flush">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Hook Name</th>
+                      <th>Trigger Point</th>
+                      <th>Fuel Budget</th>
+                      <th>Timeout</th>
+                      <th>Status</th>
+                      <th class="align-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="hooks-tbody"></tbody>
+                </table>
               </div>
-              <div><label for="hook-fuel">CPU Fuel Limit</label><input id="hook-fuel" type="number" min="1000" max="50000000" value="1000000" /></div>
-              <div><label for="hook-timeout">Timeout (ms)</label><input id="hook-timeout" type="number" min="5" max="1000" value="50" /></div>
-              <div><label for="hook-file">.wasm Binary</label><input id="hook-file" type="file" accept=".wasm" required /></div>
-              <div><button type="submit">Upload Hook</button></div>
-            </form>
-          </div>
-
-          <div class="card">
-            <div class="card-head">
-              <h2>Active Organization Hooks</h2>
-              <button id="btn-refresh-hooks" type="button" class="secondary sm">Refresh</button>
-            </div>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Name</th><th>Lifecycle Event</th><th>Sandbox Limits</th><th>Created</th><th>Actions</th></tr></thead>
-                <tbody id="hooks-table"><tr><td colspan="5" class="empty-state">Connect and select an organization to view Wasm hooks.</td></tr></tbody>
-              </table>
             </div>
           </div>
         </section>
@@ -435,8 +758,91 @@
     </div>
   </div>
 
-  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
-  <div id="tooltip-bubble" class="tooltip-bubble" role="tooltip"></div>
-  <script src="/assets/admin.js" defer></script>
+  <!-- ==================== SLIDE-OVER DRAWER (Create Forms & Detail Inspector) ==================== -->
+  <div class="drawer-backdrop hidden" id="drawer-backdrop" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+    <div class="drawer" id="drawer">
+      <div class="drawer-head">
+        <h3 id="drawer-title">Inspector</h3>
+        <button class="icon-btn" id="btn-drawer-close" type="button" aria-label="Close drawer">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="drawer-body" id="drawer-body"></div>
+      <div class="drawer-foot" id="drawer-foot"></div>
+    </div>
+  </div>
+
+  <!-- ==================== COMMAND PALETTE MODAL (Cmd+K / Ctrl+K) ==================== -->
+  <div class="modal-backdrop hidden" id="cmd-modal" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <div class="modal-card">
+      <div class="cmd-input-wrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="8" />
+          <line x1="21" y1="21" x2="16.65" y2="16.65" />
+        </svg>
+        <input type="text" id="cmd-input" placeholder="Type a command, page, user, or client…" autocomplete="off" />
+        <span class="kbd">ESC</span>
+      </div>
+      <div class="cmd-list" id="cmd-list"></div>
+    </div>
+  </div>
+
+  <!-- ==================== ADMIN AUTH CONNECT MODAL ==================== -->
+  <div class="modal-backdrop hidden" id="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+    <div class="modal-card">
+      <div class="drawer-head">
+        <h3 id="auth-modal-title">Connect Admin Console</h3>
+        <button class="icon-btn" id="btn-auth-modal-close" type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <form id="form-admin-auth">
+        <div class="drawer-body">
+          <p class="muted" style="margin-top:0;">Enter your <span class="mono">KEYWARD_ADMIN_API_KEY</span>. Stored in browser <span class="mono">sessionStorage</span> only for this tab session.</p>
+          <div class="field">
+            <label class="field-label" for="modal-admin-key">Admin API Key</label>
+            <input type="password" id="modal-admin-key" placeholder="dev-admin-secret" autocomplete="off" required />
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" id="btn-fill-dev-key" type="button">Fill local dev key</button>
+            <span class="muted mono" id="auth-modal-hint">Header: Authorization: Bearer …</span>
+          </div>
+        </div>
+        <div class="drawer-foot">
+          <button class="btn btn-danger hidden" id="btn-modal-disconnect" type="button">Disconnect</button>
+          <button class="btn btn-secondary" id="btn-auth-cancel" type="button">Cancel</button>
+          <button class="btn btn-primary" type="submit" id="btn-auth-submit">Connect</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== CUSTOM CONFIRM MODAL ==================== -->
+  <div class="modal-backdrop hidden" id="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="modal-card" style="width:min(430px, 100%);">
+      <div class="drawer-head">
+        <h3 id="confirm-title">Confirm action</h3>
+      </div>
+      <div class="drawer-body">
+        <p id="confirm-message" style="margin:0;color:var(--text-2);"></p>
+      </div>
+      <div class="drawer-foot">
+        <button class="btn btn-secondary" id="btn-confirm-cancel" type="button">Cancel</button>
+        <button class="btn btn-danger" id="btn-confirm-ok" type="button">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating Tooltip & Toast Stack -->
+  <div class="tooltip-bubble" id="tooltip-bubble" role="tooltip"></div>
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <script src="/assets/admin.js"></script>
 </body>
 </html>
