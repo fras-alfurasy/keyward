@@ -34,8 +34,13 @@
 
       <div class="docs-group-title">Getting Started</div>
       <a class="docs-nav-link active" href="#intro">Introduction &amp; Architecture</a>
+      <a class="docs-nav-link" href="#mental-model">How Keyward Works (Step-by-Step)</a>
       <a class="docs-nav-link" href="#quickstart">Quickstart &amp; Seeders</a>
       <a class="docs-nav-link" href="#live-playground">Live API Explorer</a>
+
+      <div class="docs-group-title">Identity &amp; Access (RBAC)</div>
+      <a class="docs-nav-link" href="#rbac-roles">RBAC Roles &amp; Permissions</a>
+      <a class="docs-nav-link" href="#app-integration">Verifying JWTs in Your App</a>
 
       <div class="docs-group-title">OAuth 2.1 &amp; OIDC</div>
       <a class="docs-nav-link" href="#oauth-endpoints">Protocol Endpoints</a>
@@ -82,6 +87,56 @@
             Every resource is scoped cleanly under <code>Organization &rarr; Project &rarr; Roles / OAuth Clients</code>
             and <code>Organization &rarr; Users</code>, enabling strict B2B multi-tenant isolation in a single deployment.
           </p>
+        </section>
+
+        <!-- 1b. How Keyward Works (Mental Model & Walkthrough) -->
+        <section id="mental-model" class="docs-section">
+          <h2>How Keyward Works (Step-by-Step Guide)</h2>
+          <p>
+            Keyward is a standalone <strong>Identity &amp; Access Control Plane</strong>. Your web apps, APIs, mobile
+            clients, and AI agents delegate login, MFA, session security, and JWT issuance to Keyward, then verify signed
+            tokens statelessly using Keyward's public JWKS endpoint.
+          </p>
+
+          <h3>End-to-End Lifecycle in 5 Steps</h3>
+          <ol>
+            <li><strong>Create an Organization (Tenant):</strong> Represents a customer company or workspace (e.g. <code>acme</code>). Users and audit logs are strictly isolated per organization.</li>
+            <li><strong>Create a Project:</strong> Represents a product or application suite inside the organization (e.g. <code>core-app</code>). Each project owns its own OAuth 2.1 clients and RBAC roles.</li>
+            <li><strong>Define RBAC Roles &amp; OAuth 2.1 Clients:</strong> Create project roles (like <code>admin</code>, <code>developer</code>, or <code>billing:read</code>) and register your frontend/backend apps as OAuth clients.</li>
+            <li><strong>Create Users &amp; Assign Roles:</strong> Add users to the organization (or let them enroll Passkeys / TOTP) and assign one or more project roles to each user.</li>
+            <li><strong>Authenticate &amp; Verify JWTs:</strong> Users sign in via <code>/login?org_slug=acme</code> (or Headless Flows), Keyward issues short-lived EdDSA JWTs containing <code>org_id</code>, <code>scope</code>, and <code>roles</code>, and your backend verifies the signature via <code>/.well-known/jwks.json</code>.</li>
+          </ol>
+
+          <h3>Key Concepts Compared (Admin Key vs. Scopes vs. Roles vs. Wasm Hooks)</h3>
+          <div class="compare-wrap" style="margin-top: 14px;">
+            <table class="compare">
+              <thead>
+                <tr><th>Concept</th><th>Where It Lives</th><th>What It Controls</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Admin API Key</strong></td>
+                  <td><code>KEYWARD_ADMIN_API_KEY</code></td>
+                  <td>Control-plane access to <code>/api/v1/*</code> and the <a href="/admin">/admin</a> console (creating orgs, users, roles, clients).</td>
+                </tr>
+                <tr>
+                  <td><strong>OAuth Scopes</strong></td>
+                  <td><code>OAuth Client &rarr; allowed_scopes</code></td>
+                  <td>What an <em>application or AI agent</em> is allowed to request (e.g. <code>openid</code>, <code>profile</code>, <code>billing:read</code>).</td>
+                </tr>
+                <tr>
+                  <td><strong>RBAC Roles</strong></td>
+                  <td><code>Project &rarr; Roles</code> + <code>User Roles</code></td>
+                  <td>What a <em>human user</em> is authorized to do inside a project. Emitted automatically into JWT <code>"roles": [...]</code> and <code>/oauth2/userinfo</code>.</td>
+                </tr>
+                <tr>
+                  <td><strong>Wasm Hooks</strong></td>
+                  <td><code>Organization &rarr; Wasm Hooks</code></td>
+                  <td>Custom sandboxed policy logic (e.g. expand roles into fine-grained <code>permissions</code>, inject <code>plan_tier</code>, or deny risky logins).</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </section>
 
         <!-- 2. Quickstart & Seeders -->
@@ -137,6 +192,161 @@ make smoke</code></pre>
               <button class="btn btn-ghost btn-sm" data-live-get="/healthz">GET /healthz</button>
             </div>
             <pre id="playground-out" class="playground-out">Click a button above to execute a live request against this Keyward instance.</pre>
+          </div>
+        </section>
+
+        <!-- 3b. RBAC Roles & Permissions Deep Dive -->
+        <section id="rbac-roles" class="docs-section">
+          <h2>RBAC Roles &amp; Permissions Guide</h2>
+          <p>
+            If you open <strong>Roles &amp; RBAC</strong> in the <a href="/admin">Admin Console</a>, you will notice
+            that a role has a <strong>Name</strong> and <strong>Description</strong> — with no hard-coded list of app
+            permissions. This is intentional: Keyward is a multi-tenant Identity Provider that serves any number of
+            downstream applications. Your applications own domain permissions, while Keyward authoritatively manages
+            role memberships and cryptographically signs them into every token.
+          </p>
+
+          <div class="callout emerald">
+            <strong>Automatic Token Injection:</strong> Whenever a user completes an OAuth 2.1 login (or refreshes a token)
+            for a client in <code>project_id</code>, Keyward looks up every role assigned to that user in that project
+            and embeds them directly into <code>access_token</code>, <code>id_token</code>, and <code>/oauth2/userinfo</code>
+            under the <code>"roles"</code> claim.
+          </div>
+
+          <h3>Three Ways to Model Permissions in Keyward</h3>
+          <ol>
+            <li>
+              <strong>Pattern 1 — Coarse-Grained Roles (Recommended for most apps):</strong>
+              Create roles like <code>admin</code>, <code>developer</code>, <code>editor</code>, and <code>viewer</code>.
+              Your backend checks <code>claims.roles.includes("admin")</code>.
+            </li>
+            <li>
+              <strong>Pattern 2 — Fine-Grained <code>resource:action</code> Permission Roles:</strong>
+              Because role names are free-form strings, you can model explicit permissions directly as roles — for example:
+              <code>billing:read</code>, <code>billing:write</code>, <code>invoices:export</code>, <code>users:manage</code>.
+              Assign multiple permission-roles to a user and check them directly in your API middleware.
+            </li>
+            <li>
+              <strong>Pattern 3 — Dynamic Role &rarr; Permission Expansion via Wasmtime Hook:</strong>
+              Assign broad roles like <code>admin</code> or <code>analyst</code> in Keyward, then deploy a
+              <code>pre_token_issue</code> Wasm hook that reads <code>input.roles</code> and injects a computed
+              <code>"permissions": [...]</code> array into the JWT before Keyward signs it.
+            </li>
+          </ol>
+
+          <h3>How to Create &amp; Assign an RBAC Role</h3>
+          <p><strong>Option 1 — Admin Console UI (<a href="/admin">/admin</a>):</strong></p>
+          <ol>
+            <li>Click <strong>Connect Admin Key</strong> (local dev default: <code>dev-admin-secret</code>) and select your Organization in the topbar.</li>
+            <li>Navigate to <strong>Roles &amp; RBAC</strong> in the left sidebar and select your target <strong>Project</strong>.</li>
+            <li>Click <strong>+ New Role</strong>, pick a quick preset (or type a custom role/permission like <code>billing:write</code>), and click <strong>Create Role</strong>.</li>
+            <li>Click <strong>Assign to User</strong> (or go to <strong>Users</strong> and click the shield icon on any user row) to bind the role.</li>
+          </ol>
+
+          <p><strong>Option 2 — Admin REST API:</strong></p>
+          <div class="doc-code">
+            <div class="doc-code-head"><span>bash</span><button class="copy-btn">Copy</button></div>
+            <pre><code># 1. Create a project-scoped role (or resource:action permission)
+ROLE_ID=$(curl -sS -X POST "http://localhost:8080/api/v1/projects/${PROJECT_ID}/roles" \
+  -H "Authorization: Bearer dev-admin-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"billing:write","description":"Manage customer subscriptions"}' | jq -r .id)
+
+# 2. Assign the role to a user in the same organization
+curl -sS -X POST "http://localhost:8080/api/v1/users/${USER_ID}/roles/${ROLE_ID}" \
+  -H "Authorization: Bearer dev-admin-secret"
+
+# 3. Inspect all roles currently assigned to the user
+curl -sS "http://localhost:8080/api/v1/users/${USER_ID}/roles" \
+  -H "Authorization: Bearer dev-admin-secret"</code></pre>
+          </div>
+
+          <p><strong>Option 3 — Declarative GitOps YAML (<code>config/seed-identity.yaml</code>):</strong></p>
+          <div class="doc-code">
+            <div class="doc-code-head"><span>yaml</span><button class="copy-btn">Copy</button></div>
+            <pre><code>projects:
+  - slug: core-app
+    name: Core Application
+    roles:
+      - name: admin
+        description: Full administrative access
+      - name: billing:read
+        description: Read-only billing and invoice access
+      - name: billing:write
+        description: Modify subscriptions and payment methods</code></pre>
+          </div>
+
+          <h3>Resulting Decoded JWT Payload</h3>
+          <div class="doc-code">
+            <div class="doc-code-head"><span>json</span><button class="copy-btn">Copy</button></div>
+            <pre><code>{
+  "iss": "http://localhost:8080",
+  "sub": "01948a3f-...",
+  "aud": "acme-web",
+  "org_id": "01948a10-...",
+  "client_id": "acme-web",
+  "scope": "openid profile email",
+  "roles": ["admin", "billing:write"],
+  "token_use": "access",
+  "exp": 1766613000
+}</code></pre>
+          </div>
+        </section>
+
+        <!-- 3c. Verifying JWTs & Enforcing RBAC in Your App -->
+        <section id="app-integration" class="docs-section">
+          <h2>Verifying Tokens &amp; Enforcing RBAC in Your App</h2>
+          <p>
+            Your backend services never need to call Keyward on every request. Fetch the public keys once from
+            <code>/.well-known/jwks.json</code> (cached by <code>kid</code>), verify the <code>EdDSA</code> signature
+            and <code>iss</code>/<code>aud</code>/<code>exp</code> claims, and enforce <code>claims.roles</code> locally.
+          </p>
+
+          <h3>Node.js / TypeScript (<code>jose</code>)</h3>
+          <div class="doc-code">
+            <div class="doc-code-head"><span>typescript</span><button class="copy-btn">Copy</button></div>
+            <pre><code>import { createRemoteJWKSet, jwtVerify } from "jose";
+
+const ISSUER = "http://localhost:8080";
+const JWKS = createRemoteJWKSet(new URL(`${ISSUER}/.well-known/jwks.json`));
+
+export async function requireRole(authHeader: string | undefined, requiredRole: string) {
+  const token = authHeader?.replace(/^Bearer\s+/i, "");
+  if (!token) throw new Error("Missing bearer token");
+
+  const { payload } = await jwtVerify(token, JWKS, {
+    issuer: ISSUER,
+    audience: "acme-web",
+  });
+
+  const roles = Array.isArray(payload.roles) ? payload.roles : [];
+  if (!roles.includes(requiredRole)) {
+    throw new Error(`Forbidden: missing required role "${requiredRole}"`);
+  }
+  return payload; // contains sub, org_id, scope, roles, and any Wasm custom claims
+}</code></pre>
+          </div>
+
+          <h3>Python (<code>PyJWT</code> + <code>cryptography</code>)</h3>
+          <div class="doc-code">
+            <div class="doc-code-head"><span>python</span><button class="copy-btn">Copy</button></div>
+            <pre><code>import jwt
+from jwt import PyJWKClient
+
+jwks_client = PyJWKClient("http://localhost:8080/.well-known/jwks.json")
+
+def verify_and_authorize(token: str, required_role: str) -> dict:
+    signing_key = jwks_client.get_signing_key_from_jwt(token)
+    claims = jwt.decode(
+        token,
+        signing_key.key,
+        algorithms=["EdDSA", "ES256"],
+        issuer="http://localhost:8080",
+        audience="acme-web",
+    )
+    if required_role not in claims.get("roles", []):
+        raise PermissionError(f"Missing required role: {required_role}")
+    return claims</code></pre>
           </div>
         </section>
 
@@ -388,8 +598,11 @@ keyward config diff --file config/seed-identity.yaml --json</code></pre>
     <aside class="docs-toc">
       <div class="docs-toc-title">On This Page</div>
       <a href="#intro">Introduction</a>
+      <a href="#mental-model">How Keyward Works</a>
       <a href="#quickstart">Quickstart &amp; Seeders</a>
       <a href="#live-playground">Live API Explorer</a>
+      <a href="#rbac-roles">RBAC Roles &amp; Permissions</a>
+      <a href="#app-integration">Verifying JWTs in Your App</a>
       <a href="#oauth-endpoints">OAuth 2.1 Endpoints</a>
       <a href="#pkce-flow">PKCE S256 Flow</a>
       <a href="#refresh-reuse">Refresh Reuse Detection</a>

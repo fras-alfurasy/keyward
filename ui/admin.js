@@ -1319,17 +1319,48 @@
   function openCreateRoleDrawer() {
     if (!state.connected) return openAuthModal();
     if (!state.activeProjectId) return toast("Select or create a project first", "error");
+    const presets = [
+      { name: "admin", desc: "Full administrative access across this project" },
+      { name: "developer", desc: "Read/write access to application resources and APIs" },
+      { name: "viewer", desc: "Read-only access to dashboards and records" },
+      { name: "billing:read", desc: "Inspect invoices, plans, and usage telemetry" },
+      { name: "billing:write", desc: "Manage subscriptions and payment methods" },
+      { name: "users:manage", desc: "Invite, suspend, and manage tenant users" },
+      { name: "support", desc: "Customer support and troubleshooting access" },
+    ];
+    const presetHtml = presets
+      .map(
+        (p) =>
+          `<button class="chip-btn" type="button" data-role-preset="${esc(p.name)}" data-role-desc="${esc(p.desc)}">${esc(p.name)}</button>`
+      )
+      .join("");
+
     openDrawer({
       title: "New RBAC Role",
       bodyHtml: `
+        <div class="auth-notice" style="padding:12px 14px;margin-bottom:16px;">
+          <div>
+            <strong style="font-size:12.5px;">How RBAC Roles &amp; Permissions Work</strong>
+            <p style="font-size:12px;margin:3px 0 0;">
+              Roles are project-scoped labels automatically emitted in every user's JWT <span class="mono">"roles": [...]</span> claim.
+              Use broad roles (<span class="mono">admin</span>, <span class="mono">viewer</span>) or fine-grained <span class="mono">resource:action</span> permissions (<span class="mono">billing:read</span>),
+              or expand roles into custom claims with a Wasmtime hook.
+              <a href="/docs#rbac-roles" target="_blank" rel="noopener">Read RBAC Guide →</a>
+            </p>
+          </div>
+        </div>
         <form id="drawer-form-role">
           <div class="field">
-            <label class="field-label" for="d-r-name">Role Name</label>
-            <input type="text" id="d-r-name" placeholder="admin" required />
+            <label class="field-label">Quick Presets (click to fill)</label>
+            <div class="filter-chips" id="d-role-presets">${presetHtml}</div>
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-r-name">Role or Permission Name</label>
+            <input type="text" id="d-r-name" placeholder="e.g. admin, editor, billing:read" required />
           </div>
           <div class="field">
             <label class="field-label" for="d-r-desc">Description</label>
-            <textarea id="d-r-desc" rows="3" placeholder="Full administrative access to this project"></textarea>
+            <textarea id="d-r-desc" rows="3" placeholder="What this role authorizes in your application"></textarea>
           </div>
         </form>
       `,
@@ -1339,15 +1370,27 @@
       `,
       onMount(drawer) {
         drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
-        drawer.querySelector("#d-r-name").focus();
+        const nameEl = drawer.querySelector("#d-r-name");
+        const descEl = drawer.querySelector("#d-r-desc");
+        drawer.querySelectorAll("[data-role-preset]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            nameEl.value = btn.dataset.rolePreset;
+            descEl.value = btn.dataset.roleDesc;
+            drawer
+              .querySelectorAll("[data-role-preset]")
+              .forEach((b) => b.classList.toggle("active", b === btn));
+            nameEl.focus();
+          });
+        });
+        nameEl.focus();
         drawer.querySelector("#drawer-form-role").addEventListener("submit", async (e) => {
           e.preventDefault();
           try {
             const created = await api(`/api/v1/projects/${state.activeProjectId}/roles`, {
               method: "POST",
               body: {
-                name: drawer.querySelector("#d-r-name").value.trim(),
-                description: drawer.querySelector("#d-r-desc").value.trim() || null,
+                name: nameEl.value.trim(),
+                description: descEl.value.trim() || null,
               },
             });
             toast(`Created role "${created.name}"`, "success");
