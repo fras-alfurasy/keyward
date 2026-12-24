@@ -892,18 +892,20 @@
                         <input type="number" id="pol-lockout-dur" min="30" max="86400" value="900" />
                       </div>
                     </div>
-                    <label class="checkbox-pill">
-                      <input type="checkbox" id="pol-req-mfa" />
-                      Enforce MFA (TOTP or Passkey required for sign-in)
-                    </label>
-                    <label class="checkbox-pill" style="margin-top:8px;">
-                      <input type="checkbox" id="pol-allow-signup" checked />
-                      Allow public self-registration (/auth/register)
-                    </label>
-                    <label class="checkbox-pill" style="margin-top:8px;">
-                      <input type="checkbox" id="pol-req-email-verify" />
-                      Require verified email before password sign-in
-                    </label>
+                    <div style="display:flex;flex-direction:column;gap:8px;">
+                      <label class="checkbox-pill">
+                        <input type="checkbox" id="pol-req-mfa" />
+                        Enforce MFA (TOTP or Passkey required for sign-in)
+                      </label>
+                      <label class="checkbox-pill">
+                        <input type="checkbox" id="pol-allow-signup" checked />
+                        Allow public self-registration (/auth/register)
+                      </label>
+                      <label class="checkbox-pill">
+                        <input type="checkbox" id="pol-req-email-verify" />
+                        Require verified email before password sign-in
+                      </label>
+                    </div>
                   </div>
 
                   <div>

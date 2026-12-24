@@ -829,8 +829,10 @@ body.docs-body .navbar {
   font-family: inherit;
   font-size: 13px;
   margin-bottom: 14px;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
-.docs-search:focus { outline: 2px solid var(--border-glow); border-color: var(--accent); }
+.docs-search::placeholder { color: var(--subtle); opacity: 1; }
+.docs-search:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
 .docs-group-title {
   font-size: 10.5px;
