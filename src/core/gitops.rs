@@ -161,13 +161,31 @@ impl GitOpsService {
                 }
             }
 
-            if org_spec.policy.is_some() {
-                changes.push(DiffChange {
-                    action: DiffAction::Update,
-                    resource_type: "org_policy".to_string(),
-                    resource_key: format!("{org_slug}/policy"),
-                    details: vec!["sync organization security & branding policy".to_string()],
-                });
+            if let Some(ps) = &org_spec.policy {
+                let existing_policy = match &existing_org {
+                    Some(org) => self.storage.org_policies.get_by_org(org.id).await?,
+                    None => None,
+                };
+                let desired = apply_policy_spec(
+                    existing_policy
+                        .clone()
+                        .unwrap_or_else(|| OrgPolicy::default_for_org(OrgId::new())),
+                    ps,
+                );
+                let changed = match &existing_policy {
+                    None => true,
+                    Some(cur) => !policy_fields_eq(cur, &desired),
+                };
+                if changed {
+                    changes.push(DiffChange {
+                        action: DiffAction::Update,
+                        resource_type: "org_policy".to_string(),
+                        resource_key: format!("{org_slug}/policy"),
+                        details: vec!["sync organization security & branding policy".to_string()],
+                    });
+                } else {
+                    unchanged += 1;
+                }
             }
 
             for proj_spec in &org_spec.projects {
@@ -691,59 +709,29 @@ impl GitOpsService {
             }
 
             if let Some(ps) = &org_spec.policy {
-                let mut policy = self
-                    .storage
-                    .org_policies
-                    .get_by_org(org.id)
-                    .await?
-                    .unwrap_or_else(|| OrgPolicy::default_for_org(org.id));
-                if let Some(v) = ps.min_password_length {
-                    policy.min_password_length = v.clamp(8, 128);
+                let existing_policy = self.storage.org_policies.get_by_org(org.id).await?;
+                let mut desired = apply_policy_spec(
+                    existing_policy
+                        .clone()
+                        .unwrap_or_else(|| OrgPolicy::default_for_org(org.id)),
+                    ps,
+                );
+                let changed = match &existing_policy {
+                    None => true,
+                    Some(cur) => !policy_fields_eq(cur, &desired),
+                };
+                if changed {
+                    desired.updated_at = Utc::now();
+                    self.storage.org_policies.upsert(&desired).await?;
+                    org_changes.push(DiffChange {
+                        action: DiffAction::Update,
+                        resource_type: "org_policy".to_string(),
+                        resource_key: format!("{org_slug}/policy"),
+                        details: vec!["applied security & branding policy".to_string()],
+                    });
+                } else {
+                    unchanged += 1;
                 }
-                if let Some(v) = ps.require_uppercase {
-                    policy.require_uppercase = v;
-                }
-                if let Some(v) = ps.require_lowercase {
-                    policy.require_lowercase = v;
-                }
-                if let Some(v) = ps.require_number {
-                    policy.require_number = v;
-                }
-                if let Some(v) = ps.require_symbol {
-                    policy.require_symbol = v;
-                }
-                if let Some(v) = ps.lockout_max_attempts {
-                    policy.lockout_max_attempts = v.clamp(0, 100);
-                }
-                if let Some(v) = ps.lockout_duration_secs {
-                    policy.lockout_duration_secs = v.clamp(30, 86_400);
-                }
-                if let Some(v) = ps.require_mfa {
-                    policy.require_mfa = v;
-                }
-                if let Some(v) = ps.allow_self_signup {
-                    policy.allow_self_signup = v;
-                }
-                if let Some(v) = ps.require_email_verification {
-                    policy.require_email_verification = v;
-                }
-                if ps.brand_title.is_some() {
-                    policy.brand_title = ps.brand_title.clone();
-                }
-                if ps.brand_logo_url.is_some() {
-                    policy.brand_logo_url = ps.brand_logo_url.clone();
-                }
-                if ps.brand_primary_color.is_some() {
-                    policy.brand_primary_color = ps.brand_primary_color.clone();
-                }
-                policy.updated_at = Utc::now();
-                self.storage.org_policies.upsert(&policy).await?;
-                org_changes.push(DiffChange {
-                    action: DiffAction::Update,
-                    resource_type: "org_policy".to_string(),
-                    resource_key: format!("{org_slug}/policy"),
-                    details: vec!["applied security & branding policy".to_string()],
-                });
             }
 
             if !org_changes.is_empty() {
@@ -768,4 +756,66 @@ impl GitOpsService {
             unchanged,
         })
     }
+}
+
+fn apply_policy_spec(
+    mut policy: OrgPolicy,
+    ps: &crate::config::gitops::OrgPolicySpec,
+) -> OrgPolicy {
+    if let Some(v) = ps.min_password_length {
+        policy.min_password_length = v.clamp(8, 128);
+    }
+    if let Some(v) = ps.require_uppercase {
+        policy.require_uppercase = v;
+    }
+    if let Some(v) = ps.require_lowercase {
+        policy.require_lowercase = v;
+    }
+    if let Some(v) = ps.require_number {
+        policy.require_number = v;
+    }
+    if let Some(v) = ps.require_symbol {
+        policy.require_symbol = v;
+    }
+    if let Some(v) = ps.lockout_max_attempts {
+        policy.lockout_max_attempts = v.clamp(0, 100);
+    }
+    if let Some(v) = ps.lockout_duration_secs {
+        policy.lockout_duration_secs = v.clamp(30, 86_400);
+    }
+    if let Some(v) = ps.require_mfa {
+        policy.require_mfa = v;
+    }
+    if let Some(v) = ps.allow_self_signup {
+        policy.allow_self_signup = v;
+    }
+    if let Some(v) = ps.require_email_verification {
+        policy.require_email_verification = v;
+    }
+    if ps.brand_title.is_some() {
+        policy.brand_title = ps.brand_title.clone();
+    }
+    if ps.brand_logo_url.is_some() {
+        policy.brand_logo_url = ps.brand_logo_url.clone();
+    }
+    if ps.brand_primary_color.is_some() {
+        policy.brand_primary_color = ps.brand_primary_color.clone();
+    }
+    policy
+}
+
+fn policy_fields_eq(a: &OrgPolicy, b: &OrgPolicy) -> bool {
+    a.min_password_length == b.min_password_length
+        && a.require_uppercase == b.require_uppercase
+        && a.require_lowercase == b.require_lowercase
+        && a.require_number == b.require_number
+        && a.require_symbol == b.require_symbol
+        && a.lockout_max_attempts == b.lockout_max_attempts
+        && a.lockout_duration_secs == b.lockout_duration_secs
+        && a.require_mfa == b.require_mfa
+        && a.allow_self_signup == b.allow_self_signup
+        && a.require_email_verification == b.require_email_verification
+        && a.brand_title == b.brand_title
+        && a.brand_logo_url == b.brand_logo_url
+        && a.brand_primary_color == b.brand_primary_color
 }

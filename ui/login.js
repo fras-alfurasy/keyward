@@ -512,6 +512,21 @@
   });
 
   function showDirectLoginComplete(resp, methodLabel) {
+    const oauth = oauthParamsFromUrl();
+    if (oauth && oauth.client_id && oauth.redirect_uri) {
+      const p = new URLSearchParams({
+        response_type: oauth.response_type || "code",
+        client_id: oauth.client_id,
+        redirect_uri: oauth.redirect_uri,
+      });
+      if (oauth.scope) p.set("scope", oauth.scope);
+      if (oauth.state) p.set("state", oauth.state);
+      if (oauth.nonce) p.set("nonce", oauth.nonce);
+      if (oauth.code_challenge) p.set("code_challenge", oauth.code_challenge);
+      if (oauth.code_challenge_method) p.set("code_challenge_method", oauth.code_challenge_method);
+      window.location.assign(`/oauth2/authorize?${p.toString()}`);
+      return;
+    }
     csrfToken = resp.csrf_token || csrfToken;
     document.getElementById("complete-message").textContent =
       `Signed in as ${resp.user ? resp.user.email : "user"} via ${methodLabel}. Your session cookie is active.`;

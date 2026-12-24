@@ -60,6 +60,7 @@
       <a class="docs-nav-link active" href="/docs" data-page="intro" data-group="Getting Started">Introduction</a>
       <a class="docs-nav-link" href="/docs/mental-model" data-page="mental-model" data-group="Getting Started">How Keyward Works</a>
       <a class="docs-nav-link" href="/docs/quickstart" data-page="quickstart" data-group="Getting Started">Quickstart &amp; Seeders</a>
+      <a class="docs-nav-link" href="/docs/docker-integration" data-page="docker-integration" data-group="Getting Started">Connect Your App (Docker &amp; VPS)</a>
       <a class="docs-nav-link" href="/docs/live-playground" data-page="live-playground" data-group="Getting Started">Live API Explorer</a>
 
       <div class="docs-group-title">Identity &amp; RBAC</div>
@@ -357,6 +358,110 @@ make smoke</pre>
             <li><strong>Confidential M2M Client:</strong> <code>acme-m2m</code> / <code>dev-m2m-secret</code></li>
             <li><strong>AI Agent Delegation Client:</strong> <code>acme-ai-agent</code> / <code>dev-agent-secret</code></li>
           </ul>
+        </section>
+
+        <!-- ==================== PAGE 3B: CONNECT YOUR APP (DOCKER & VPS) ==================== -->
+        <section id="docker-integration" class="docs-section" data-title="Connect Your App (Docker & VPS)" data-group="Getting Started">
+          <h1>Connect Your Project via Docker &amp; VPS</h1>
+          <p class="docs-lead">
+            Deploy Keyward once on a VPS with the full product site at <code>/</code>, or drop it straight into any
+            application's <code>docker-compose.yml</code> with automatic GitOps bootstrapping and zero manual setup.
+          </p>
+
+          <h2>1. Choosing Your Root Route Mode (<code>KEYWARD_ROOT_MODE</code>)</h2>
+          <p>
+            By default, <code>GET /</code> serves the Keyward product landing page so you can host it directly on a VPS.
+            When embedding Keyward inside a customer project on a dedicated auth domain (like <code>auth.yourapp.com</code>),
+            switch <code>KEYWARD_ROOT_MODE</code> via a single environment variable:
+          </p>
+          <div class="compare-wrap">
+            <table class="compare">
+              <thead>
+                <tr><th>Value</th><th>Behavior at <code>GET /</code></th><th>Best For</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>landing</code> <em>(default)</em></td><td>Serves Keyward showcase &amp; docs portal</td><td>Hosting Keyward on your VPS or demo server</td></tr>
+                <tr><td><code>login</code></td><td>Redirects <code>/</code> &rarr; <code>/login</code></td><td>Dedicated project IdP (<code>auth.myapp.com</code>)</td></tr>
+                <tr><td><code>admin</code></td><td>Redirects <code>/</code> &rarr; <code>/admin</code></td><td>Internal enterprise identity administration</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h2>2. Embed Keyward in Any Project's <code>docker-compose.yml</code></h2>
+          <p>
+            Mount a declarative YAML manifest and set <code>KEYWARD_BOOTSTRAP_CONFIG</code>. On every container boot,
+            Keyward idempotently creates your organization, policies, roles, permissions, and OAuth 2.1 clients automatically:
+          </p>
+          <pre><code>services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: keyward
+      POSTGRES_PASSWORD: change_me
+      POSTGRES_DB: keyward
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keyward -d keyward"]
+      interval: 5s
+      retries: 10
+
+  keyward:
+    image: ghcr.io/fras-alfurasy/keyward:latest # or build: ./keyward
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./keyward-identity.yaml:/app/config/identity.yaml:ro
+    environment:
+      KEYWARD_DATABASE_URL: postgres://keyward:change_me@postgres:5432/keyward
+      KEYWARD_ISSUER_URL: http://localhost:8080          # Public URL seen by browsers
+      KEYWARD_ROOT_MODE: login                           # Use "landing" on a VPS showcase
+      KEYWARD_BOOTSTRAP_CONFIG: /app/config/identity.yaml
+      KEYWARD_CORS_ORIGINS: http://localhost:3000        # Your frontend origin
+      KEYWARD_ADMIN_API_KEY: change-me-admin-secret
+
+  my-app:
+    build: .
+    depends_on:
+      keyward:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      # Browser redirects &amp; JWT `iss` validation use the public URL:
+      KEYWARD_PUBLIC_URL: http://localhost:8080
+      # Server-to-server /oauth2/token, JWKS &amp; /oauth2/userinfo use Docker DNS:
+      KEYWARD_INTERNAL_URL: http://keyward:8080
+      KEYWARD_CLIENT_ID: my-web-app
+      KEYWARD_CLIENT_SECRET: my-app-secret</code></pre>
+
+          <div class="callout indigo">
+            <strong>Docker Networking Tip (Public vs Internal URL):</strong> The user's browser reaches Keyward at
+            <code>http://localhost:8080</code> (or <code>https://auth.yourdomain.com</code>), while your backend container
+            reaches Keyward over Docker's private network at <code>http://keyward:8080</code>. Keep
+            <code>KEYWARD_ISSUER_URL</code> set to the browser-facing URL so JWT <code>iss</code> matches everywhere!
+          </div>
+
+          <h2>3. Full E-Commerce Reference Example (NovaShop)</h2>
+          <p>
+            The repository includes a complete, zero-dependency e-commerce storefront in
+            <code>examples/ecommerce-shop/</code> demonstrating guest cart persistence across OAuth 2.1 + PKCE
+            <code>S256</code> login, live JWKS EdDSA signature verification, customer vs <code>store-admin</code> RBAC
+            permissions, rotating refresh tokens, and OIDC RP-Initiated Logout:
+          </p>
+          <pre><code># Run PostgreSQL + Keyward + NovaShop together in Docker:
+make docker-demo
+
+# Or run locally with SQLite + Node.js:
+KEYWARD_BOOTSTRAP_CONFIG=examples/ecommerce-shop/keyward-shop.yaml make run
+# (in a second terminal)
+make demo-shop</code></pre>
+          <p>
+            Open <code>http://localhost:3000</code> and sign in as <code>shopper@novashop.test</code> (<code>Shopper123!</code>,
+            role <code>customer</code>) or <code>manager@novashop.test</code> (<code>Manager123!</code>, role
+            <code>store-admin</code>), or click <strong>Create an account</strong> on Keyward to self-register!
+          </p>
         </section>
 
         <!-- ==================== PAGE 4: LIVE API EXPLORER ==================== -->
@@ -1170,6 +1275,9 @@ fn verify(secret: &amp;str, body: &amp;[u8], header: &amp;str) -&gt; bool {
                 <tr><td><code>KEYWARD_LISTEN_ADDR</code></td><td><code>127.0.0.1:8080</code></td><td>HTTP bind address</td></tr>
                 <tr><td><code>KEYWARD_DATABASE_URL</code></td><td><code>sqlite://keyward.db?mode=rwc</code></td><td>SQLite or PostgreSQL connection URL</td></tr>
                 <tr><td><code>KEYWARD_ISSUER_URL</code></td><td><code>http://127.0.0.1:8080</code></td><td>Canonical OIDC issuer (enables <code>Secure</code> cookies outside localhost HTTP)</td></tr>
+                <tr><td><code>KEYWARD_ROOT_MODE</code></td><td><code>landing</code></td><td>Root <code>/</code> behavior: <code>landing</code> (product page), <code>login</code>, or <code>admin</code></td></tr>
+                <tr><td><code>KEYWARD_BOOTSTRAP_CONFIG</code></td><td><em>none</em></td><td>Path to YAML/TOML GitOps manifest applied idempotently on server startup</td></tr>
+                <tr><td><code>KEYWARD_CORS_ORIGINS</code></td><td><em>disabled</em></td><td>Comma-separated allowed browser origins (e.g. <code>http://localhost:3000</code>)</td></tr>
                 <tr><td><code>KEYWARD_ADMIN_API_KEY</code></td><td><em>none</em></td><td>Bootstrap Bearer token for <code>/api/v1/*</code></td></tr>
                 <tr><td><code>KEYWARD_SIGNING_ALGORITHM</code></td><td><code>EdDSA</code></td><td>Auto-generated key algorithm (<code>EdDSA</code> or <code>ES256</code>)</td></tr>
                 <tr><td><code>KEYWARD_ACCESS_TOKEN_TTL_SECS</code></td><td><code>600</code></td><td>Short-lived access token TTL (enforced <code>300..=900</code>s)</td></tr>

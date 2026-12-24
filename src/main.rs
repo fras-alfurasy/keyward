@@ -32,6 +32,16 @@ async fn main() -> Result<()> {
             let issuer = config.issuer();
             let storage = Storage::connect_and_migrate(&config.database_url).await?;
             let core = CoreServices::initialize(config, storage).await?;
+            if let Some(bootstrap_path) = core.config.bootstrap_config.clone() {
+                let spec = IdentityConfig::load_from_file(&bootstrap_path)?;
+                let res = core.gitops.apply(&spec, "startup:bootstrap_config").await?;
+                info!(
+                    path = %bootstrap_path.display(),
+                    applied = res.applied_changes.len(),
+                    unchanged = res.unchanged,
+                    "Applied declarative bootstrap identity config"
+                );
+            }
             core.ldap.spawn_periodic_sync_loop();
             let app = build_router(core);
 

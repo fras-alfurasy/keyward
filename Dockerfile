@@ -5,7 +5,7 @@ FROM rust:1-slim-bookworm AS builder
 
 WORKDIR /usr/src/keyward
 
-ARG CARGO_FEATURES="sqlite,postgres"
+ARG CARGO_FEATURES="sqlite,postgres,ldap,saml"
 ENV CARGO_INCREMENTAL=0
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

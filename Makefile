@@ -15,7 +15,7 @@ export KEYWARD_ISSUER_URL
 export KEYWARD_ADMIN_API_KEY
 export RUST_LOG
 
-.PHONY: help build build-release build-postgres run run-release seed seed-config diff smoke test test-all docker-up docker-down clean-db
+.PHONY: help build build-release build-postgres run run-release seed seed-config diff smoke test test-all docker-up docker-down demo-shop docker-demo docker-demo-down clean-db
 
 help: ## Show available Make targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -68,6 +68,15 @@ docker-up: ## Launch PostgreSQL + Keyward via Docker Compose
 
 docker-down: ## Stop Docker Compose stack
 	docker compose down
+
+demo-shop: ## Run the NovaShop e-commerce demo locally on http://localhost:3000 (Keyward on :8080)
+	node examples/ecommerce-shop/server.js
+
+docker-demo: ## Launch full PostgreSQL + Keyward + NovaShop e-commerce demo via Docker Compose
+	docker compose -f docker-compose.yml -f examples/ecommerce-shop/docker-compose.demo.yml up --build
+
+docker-demo-down: ## Stop the Docker Compose e-commerce demo stack
+	docker compose -f docker-compose.yml -f examples/ecommerce-shop/docker-compose.demo.yml down
 
 clean-db: ## Remove local SQLite database files to start fresh
 	rm -f keyward.db keyward.db-shm keyward.db-wal

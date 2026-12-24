@@ -8,6 +8,33 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use url::Url;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum RootMode {
+    /// Serve the embedded Keyward product landing page at `/` (default — ideal for VPS hosting).
+    #[default]
+    Landing,
+    /// Redirect `/` directly to `/login` (ideal when embedding Keyward as an app's auth domain).
+    Login,
+    /// Redirect `/` directly to `/admin`.
+    Admin,
+}
+
+impl FromStr for RootMode {
+    type Err = String;
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "landing" => Ok(Self::Landing),
+            "login" => Ok(Self::Login),
+            "admin" => Ok(Self::Admin),
+            other => Err(format!(
+                "invalid root_mode '{other}' (expected 'landing', 'login', or 'admin')"
+            )),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub listen_addr: SocketAddr,
@@ -18,6 +45,9 @@ pub struct AppConfig {
     pub signing_key_path: Option<PathBuf>,
     pub signing_key_kid: Option<String>,
     pub otlp_endpoint: Option<String>,
+    pub root_mode: RootMode,
+    pub bootstrap_config: Option<PathBuf>,
+    pub cors_origins: Vec<String>,
     pub tokens: TokenConfig,
     pub rate_limit: RateLimitConfig,
     pub smtp: SmtpConfig,
@@ -94,6 +124,9 @@ impl Default for AppConfig {
             signing_key_path: None,
             signing_key_kid: None,
             otlp_endpoint: None,
+            root_mode: RootMode::Landing,
+            bootstrap_config: None,
+            cors_origins: Vec::new(),
             tokens: TokenConfig::default(),
             rate_limit: RateLimitConfig::default(),
             smtp: SmtpConfig::default(),
@@ -126,6 +159,9 @@ struct PartialAppConfig {
     signing_key_path: Option<PathBuf>,
     signing_key_kid: Option<String>,
     otlp_endpoint: Option<String>,
+    root_mode: Option<RootMode>,
+    bootstrap_config: Option<PathBuf>,
+    cors_origins: Option<Vec<String>>,
     tokens: Option<PartialTokenConfig>,
     rate_limit: Option<PartialRateLimitConfig>,
     smtp: Option<PartialSmtpConfig>,
@@ -197,6 +233,15 @@ impl AppConfig {
         }
         if let Some(v) = partial.otlp_endpoint {
             self.otlp_endpoint = Some(v);
+        }
+        if let Some(v) = partial.root_mode {
+            self.root_mode = v;
+        }
+        if let Some(v) = partial.bootstrap_config {
+            self.bootstrap_config = Some(v);
+        }
+        if let Some(v) = partial.cors_origins {
+            self.cors_origins = v;
         }
         if let Some(rl) = partial.rate_limit {
             if let Some(v) = rl.ip_per_minute {
@@ -283,6 +328,28 @@ impl AppConfig {
         {
             if !v.is_empty() {
                 self.otlp_endpoint = Some(v);
+            }
+        }
+        if let Ok(v) = std::env::var("KEYWARD_ROOT_MODE") {
+            if !v.trim().is_empty() {
+                self.root_mode = RootMode::from_str(&v)
+                    .map_err(|e| anyhow::anyhow!("{e}"))
+                    .with_context(|| format!("invalid KEYWARD_ROOT_MODE '{v}'"))?;
+            }
+        }
+        if let Ok(v) = std::env::var("KEYWARD_BOOTSTRAP_CONFIG") {
+            if !v.trim().is_empty() {
+                self.bootstrap_config = Some(PathBuf::from(v.trim()));
+            }
+        }
+        if let Ok(v) = std::env::var("KEYWARD_CORS_ORIGINS") {
+            let origins: Vec<String> = v
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !origins.is_empty() {
+                self.cors_origins = origins;
             }
         }
         if let Ok(v) = std::env::var("KEYWARD_RATE_LIMIT_IP_PER_MINUTE") {

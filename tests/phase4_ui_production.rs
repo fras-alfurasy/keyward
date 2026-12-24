@@ -331,3 +331,111 @@ async fn rate_limiting_per_account_and_per_ip_on_auth_token_and_flows() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
 }
+
+#[tokio::test]
+async fn docker_integration_root_modes_cors_and_browser_oauth_redirect() {
+    use keyward::config::gitops::IdentityConfig;
+    use keyward::config::RootMode;
+    use std::path::Path;
+
+    // 1. RootMode::Login redirects `/` -> `/login` + CORS allows configured frontend origin
+    let mut cfg = AppConfig::default();
+    cfg.database_url = "sqlite::memory:".to_string();
+    cfg.issuer_url = Url::parse("http://localhost:8080").unwrap();
+    cfg.admin_api_key = Some("test-admin-secret".to_string());
+    cfg.root_mode = RootMode::Login;
+    cfg.cors_origins = vec!["http://localhost:3000".to_string()];
+
+    let storage = Storage::connect_and_migrate(&cfg.database_url)
+        .await
+        .unwrap();
+    let core = CoreServices::initialize(cfg, storage).await.unwrap();
+
+    // 2. Apply the NovaShop declarative GitOps manifest idempotently
+    let shop_yaml = Path::new("examples/ecommerce-shop/keyward-shop.yaml");
+    let spec = IdentityConfig::load_from_file(shop_yaml).expect("valid novashop YAML");
+    let first = core
+        .gitops
+        .apply(&spec, "test:bootstrap")
+        .await
+        .expect("gitops apply");
+    assert!(!first.applied_changes.is_empty());
+    let second = core
+        .gitops
+        .apply(&spec, "test:bootstrap_idempotent")
+        .await
+        .expect("idempotent re-apply");
+    assert!(second.applied_changes.is_empty());
+
+    let app = build_router(core);
+
+    // `/` redirects to `/login` when KEYWARD_ROOT_MODE=login
+    let resp = app
+        .clone()
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(resp.headers().get(header::LOCATION).unwrap(), "/login");
+
+    // CORS header is emitted for configured origin
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/.well-known/openid-configuration")
+                .header(header::ORIGIN, "http://localhost:3000")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .unwrap(),
+        "http://localhost:3000"
+    );
+
+    // 3. Browser GET /oauth2/authorize (Accept: text/html) redirects cleanly to /login?org_slug=novashop&...
+    let auth_uri = "/oauth2/authorize?response_type=code&client_id=novashop-web&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&scope=openid%20profile%20email&state=xyz123&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256";
+
+    let browser_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(auth_uri)
+                .header(header::ACCEPT, "text/html,application/xhtml+xml")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(browser_resp.status(), StatusCode::SEE_OTHER);
+    let loc = browser_resp
+        .headers()
+        .get(header::LOCATION)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(loc.starts_with("/login?"));
+    assert!(loc.contains("org_slug=novashop"));
+    assert!(loc.contains("client_id=novashop-web"));
+    assert!(loc.contains("state=xyz123"));
+
+    // 4. Non-HTML API request to /oauth2/authorize still returns 401 login_required JSON
+    let api_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(auth_uri)
+                .header(header::ACCEPT, "application/json")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(api_resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(body_json(api_resp).await["error"], "login_required");
+}

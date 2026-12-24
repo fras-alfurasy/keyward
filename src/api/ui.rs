@@ -1,14 +1,20 @@
-use axum::extract::Path;
+use crate::config::RootMode;
+use crate::core::CoreServices;
+use axum::extract::{Path, State};
 use axum::http::{header, HeaderValue, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use rust_embed::RustEmbed;
 
 #[derive(RustEmbed)]
 #[folder = "ui/"]
 struct UiAssets;
 
-pub async fn landing_page() -> Response {
-    serve_embedded_file("index.html")
+pub async fn landing_page(State(core): State<CoreServices>) -> Response {
+    match core.config.root_mode {
+        RootMode::Landing => serve_embedded_file("index.html"),
+        RootMode::Login => Redirect::temporary("/login").into_response(),
+        RootMode::Admin => Redirect::temporary("/admin").into_response(),
+    }
 }
 
 pub async fn docs_page() -> Response {

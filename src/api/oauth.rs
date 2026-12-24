@@ -33,6 +33,7 @@ pub struct AuthorizeQuery {
     pub nonce: Option<String>,
     pub code_challenge: Option<String>,
     pub code_challenge_method: Option<String>,
+    pub prompt: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -67,7 +68,64 @@ pub async fn authorize_get(
 
     let validated = core.oidc.validate_authorize_request(&params).await?;
 
-    let Some(raw_session) = extract_session_cookie(&headers) else {
+    let wants_html = headers
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .map(|a| a.contains("text/html"))
+        .unwrap_or(false);
+
+    let force_login = query.prompt.as_deref() == Some("login");
+
+    let session = match extract_session_cookie(&headers) {
+        Some(raw_session) => core.auth.get_active_session(&raw_session).await.ok(),
+        None => None,
+    };
+
+    let needs_browser_login = wants_html
+        && (force_login
+            || session
+                .as_ref()
+                .map(|s| s.org_id != validated.org_id)
+                .unwrap_or(true));
+
+    if needs_browser_login {
+        let org_slug = core
+            .storage
+            .orgs
+            .get_by_id(validated.org_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|o| o.slug)
+            .unwrap_or_else(|| "default".to_string());
+        let mut login_qs: Vec<(&str, String)> = vec![
+            ("org_slug", org_slug),
+            ("response_type", "code".to_string()),
+            ("client_id", validated.client_id.clone()),
+            ("redirect_uri", validated.redirect_uri.clone()),
+            ("scope", validated.scopes.join(" ")),
+            ("code_challenge", validated.code_challenge.clone()),
+            (
+                "code_challenge_method",
+                validated.code_challenge_method.clone(),
+            ),
+        ];
+        if let Some(st) = &validated.state {
+            login_qs.push(("state", st.clone()));
+        }
+        if let Some(nc) = &validated.nonce {
+            login_qs.push(("nonce", nc.clone()));
+        }
+        let encoded = serde_urlencoded::to_string(&login_qs).unwrap_or_default();
+        return Ok(Redirect::to(&format!("/login?{encoded}")).into_response());
+    }
+
+    let Some(session) = session else {
+        if extract_session_cookie(&headers).is_some() {
+            return Err(OAuthError(DomainError::Unauthorized(
+                "session expired or invalid".to_string(),
+            )));
+        }
         return Ok((
             StatusCode::UNAUTHORIZED,
             Json(json!({
@@ -78,12 +136,6 @@ pub async fn authorize_get(
         )
             .into_response());
     };
-
-    let session = core
-        .auth
-        .get_active_session(&raw_session)
-        .await
-        .map_err(|_| DomainError::Unauthorized("session expired or invalid".to_string()))?;
 
     let redirect_to = core
         .oidc

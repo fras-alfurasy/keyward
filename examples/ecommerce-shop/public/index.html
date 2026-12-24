@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NovaShop — Modern Tech Store (Powered by Keyward IdP)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Top Keyward Integration Banner -->
+  <div class="idp-bar">
+    <div class="container idp-bar-inner">
+      <div class="idp-bar-left">
+        <span class="pulse-dot"></span>
+        <span>Secured by <strong>Keyward IdP</strong></span>
+        <span class="sep">&middot;</span>
+        <span class="idp-meta">OAuth 2.1 + PKCE <code>S256</code></span>
+        <span class="sep hide-sm">&middot;</span>
+        <span class="idp-meta hide-sm" id="idp-issuer-label">Issuer: http://localhost:8080</span>
+      </div>
+      <div class="idp-bar-right">
+        <button class="link-btn" id="btn-open-guide" type="button">Demo Accounts</button>
+        <a id="link-keyward-admin" href="http://localhost:8080/admin" target="_blank" rel="noreferrer">Keyward Admin &nearr;</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Storefront Header -->
+  <header class="header">
+    <div class="container header-inner">
+      <a class="brand" href="/" id="brand-home">
+        <span class="brand-mark">N</span>
+        <div>
+          <strong>NovaShop</strong>
+          <small>Hardware &amp; Desk Studio</small>
+        </div>
+      </a>
+
+      <nav class="main-nav" aria-label="Store views">
+        <button class="nav-tab active" data-view="catalog" type="button">Shop</button>
+        <button class="nav-tab" data-view="orders" type="button">
+          Orders <span class="nav-pill hidden" id="orders-count-pill">0</span>
+        </button>
+        <button class="nav-tab" data-view="manager" type="button">
+          Store Manager <span class="rbac-lock" id="manager-lock-icon" title="Requires products:manage permission">RBAC</span>
+        </button>
+      </nav>
+
+      <div class="header-actions">
+        <button class="icon-btn" id="btn-open-cart" type="button" aria-label="Open shopping cart">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/>
+            <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/>
+          </svg>
+          <span>Cart</span>
+          <span class="cart-badge" id="cart-badge">0</span>
+        </button>
+
+        <!-- Guest State -->
+        <div id="auth-guest-area">
+          <a class="btn btn-primary" href="/auth/login">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            </svg>
+            Sign in with Keyward
+          </a>
+        </div>
+
+        <!-- Authenticated User State -->
+        <div id="auth-user-area" class="user-menu hidden">
+          <button class="user-chip" id="btn-open-identity" type="button" title="Inspect verified Keyward JWT & claims">
+            <span class="avatar" id="user-avatar">S</span>
+            <span class="user-chip-text">
+              <strong id="user-name">User</strong>
+              <small id="user-role-label">customer</small>
+            </span>
+          </button>
+          <a class="btn btn-ghost btn-sm" href="/auth/login?prompt=login" title="Sign in as a different account on Keyward">Switch</a>
+          <a class="btn btn-outline btn-sm" href="/auth/logout" title="OIDC RP-Initiated Logout (clears shop + Keyward session)">Sign Out</a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <main class="container main-content">
+    <!-- ==================== VIEW: CATALOG ==================== -->
+    <section id="view-catalog" class="view-section">
+      <!-- Hero Banner -->
+      <div class="hero">
+        <div class="hero-copy">
+          <span class="eyebrow">Full-Stack OIDC + RBAC Reference Storefront</span>
+          <h1>Precision hardware.<br />Zero-trust identity.</h1>
+          <p>
+            Browse freely as a guest, fill your cart, then sign in through <strong>Keyward</strong> with OAuth 2.1 + PKCE
+            <code>S256</code>. Every order and admin mutation is authorized server-side using cryptographically verified
+            JWKS tokens.
+          </p>
+          <div class="hero-cta">
+            <a class="btn btn-primary" id="hero-login-btn" href="/auth/login">Sign in / Create Account via Keyward</a>
+            <button class="btn btn-secondary" id="btn-hero-demo-info" type="button">View Test Accounts &amp; Roles</button>
+          </div>
+        </div>
+        <div class="hero-card">
+          <div class="hero-card-head">
+            <span class="chip chip-emerald" id="hero-auth-badge">Guest Session</span>
+            <span class="mono-sm">PKCE S256 &middot; JWKS</span>
+          </div>
+          <div class="flow-steps">
+            <div class="flow-step" id="step-1">
+              <span class="step-num">1</span>
+              <div>
+                <strong>Browse &amp; Build Cart</strong>
+                <span>Guest cart persists seamlessly across the OIDC redirect</span>
+              </div>
+            </div>
+            <div class="flow-step" id="step-2">
+              <span class="step-num">2</span>
+              <div>
+                <strong>Keyward Login / Sign-Up</strong>
+                <span>Password, Passkeys, TOTP MFA, Magic Links, or Self-Signup</span>
+              </div>
+            </div>
+            <div class="flow-step" id="step-3">
+              <span class="step-num">3</span>
+              <div>
+                <strong>JWKS Signature + RBAC</strong>
+                <span><code>customer</code> checks out; <code>store-admin</code> manages catalog</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Filter & Search Bar -->
+      <div class="toolbar">
+        <div class="category-pills" id="category-pills">
+          <button class="pill active" data-cat="All" type="button">All Gear</button>
+          <button class="pill" data-cat="Audio" type="button">Audio</button>
+          <button class="pill" data-cat="Wearables" type="button">Wearables</button>
+          <button class="pill" data-cat="Desk Gear" type="button">Desk Gear</button>
+          <button class="pill" data-cat="Computing" type="button">Computing</button>
+        </div>
+        <div class="search-box">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+          </svg>
+          <input type="search" id="catalog-search" placeholder="Search products, SKUs…" autocomplete="off" />
+        </div>
+      </div>
+
+      <!-- Product Grid -->
+      <div class="product-grid" id="product-grid"></div>
+    </section>
+
+    <!-- ==================== VIEW: ORDERS ==================== -->
+    <section id="view-orders" class="view-section hidden">
+      <div class="section-head">
+        <div>
+          <h2 id="orders-heading">My Orders</h2>
+          <p id="orders-subtitle">Orders placed with your verified Keyward identity.</p>
+        </div>
+        <span class="chip" id="orders-scope-badge">Signed out</span>
+      </div>
+      <div id="orders-container"></div>
+    </section>
+
+    <!-- ==================== VIEW: STORE MANAGER (RBAC) ==================== -->
+    <section id="view-manager" class="view-section hidden">
+      <div class="section-head">
+        <div>
+          <h2>Store Manager</h2>
+          <p>Protected server-side by Keyward JWT RBAC permission <code>products:manage</code>.</p>
+        </div>
+        <span class="chip" id="manager-access-badge">Checking permissions…</span>
+      </div>
+
+      <!-- Shown when user lacks `products:manage` -->
+      <div id="manager-locked" class="rbac-gate-card hidden">
+        <div class="rbac-gate-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+          </svg>
+        </div>
+        <h3 id="manager-locked-title">Store Admin Permission Required</h3>
+        <p id="manager-locked-desc">
+          Your current Keyward token does not include the <code>products:manage</code> permission. Sign in as
+          <code>manager@novashop.test</code> (role <code>store-admin</code>) to manage inventory and view all customer orders.
+        </p>
+        <div class="rbac-gate-actions">
+          <a class="btn btn-primary" href="/auth/login?prompt=login">Switch to Store Manager Account</a>
+          <button class="btn btn-outline" id="btn-test-403" type="button">Test Protected API Call (Expect 403)</button>
+        </div>
+        <pre id="rbac-403-output" class="code-box hidden"></pre>
+      </div>
+
+      <!-- Shown when JWT carries `products:manage` -->
+      <div id="manager-unlocked" class="manager-grid hidden">
+        <div class="panel">
+          <h3>Add New Product</h3>
+          <p class="panel-sub">Verified via <code>POST /api/admin/products</code> with Keyward JWT.</p>
+          <form id="form-add-product" class="stack-form">
+            <div class="field">
+              <label for="prod-name">Product Name</label>
+              <input id="prod-name" type="text" placeholder="e.g. Studio 4K Capture Card" required />
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="prod-cat">Category</label>
+                <select id="prod-cat">
+                  <option value="Audio">Audio</option>
+                  <option value="Wearables">Wearables</option>
+                  <option value="Desk Gear">Desk Gear</option>
+                  <option value="Computing" selected>Computing</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="prod-price">Price ($)</label>
+                <input id="prod-price" type="number" step="0.01" min="1" value="159.00" required />
+              </div>
+              <div class="field">
+                <label for="prod-stock">Stock</label>
+                <input id="prod-stock" type="number" min="0" value="15" required />
+              </div>
+            </div>
+            <div class="field">
+              <label for="prod-desc">Description</label>
+              <input id="prod-desc" type="text" placeholder="Short product highlight…" required />
+            </div>
+            <button class="btn btn-primary" type="submit">Publish Product</button>
+          </form>
+        </div>
+
+        <div class="panel">
+          <h3>Live Inventory</h3>
+          <p class="panel-sub">Restock or remove items directly from the catalog.</p>
+          <div id="manager-inventory-list" class="inventory-list"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== SLIDE-OVER CART DRAWER ==================== -->
+  <div id="cart-backdrop" class="drawer-backdrop hidden"></div>
+  <aside id="cart-drawer" class="drawer hidden" aria-label="Shopping Cart">
+    <div class="drawer-head">
+      <h3>Shopping Cart</h3>
+      <button class="close-btn" id="btn-close-cart" type="button" aria-label="Close cart">&times;</button>
+    </div>
+    <div id="cart-items" class="drawer-body"></div>
+    <div class="drawer-foot">
+      <div class="summary-row"><span>Subtotal</span><strong id="cart-subtotal">$0.00</strong></div>
+      <div class="summary-row muted"><span>Express Shipping</span><span>Free</span></div>
+      <div class="summary-row total"><span>Total</span><strong id="cart-total">$0.00</strong></div>
+      <button class="btn btn-primary full" id="btn-checkout" type="button">Complete Order</button>
+      <p class="checkout-note" id="checkout-note">Secured by Keyward OIDC &amp; JWT verification.</p>
+    </div>
+  </aside>
+
+  <!-- ==================== IDENTITY & JWT INSPECTOR DRAWER ==================== -->
+  <div id="id-backdrop" class="drawer-backdrop hidden"></div>
+  <aside id="id-drawer" class="drawer wide hidden" aria-label="Keyward Identity Inspector">
+    <div class="drawer-head">
+      <div>
+        <h3>Keyward Identity Inspector</h3>
+        <small class="muted">Live cryptographic JWKS verification &amp; claims</small>
+      </div>
+      <button class="close-btn" id="btn-close-identity" type="button" aria-label="Close inspector">&times;</button>
+    </div>
+    <div class="drawer-body">
+      <div class="verify-banner">
+        <span class="chip chip-emerald">JWKS Signature Verified</span>
+        <span class="mono-sm" id="insp-alg-kid">EdDSA &middot; kid</span>
+      </div>
+
+      <div class="kv-grid">
+        <div class="kv"><label>User</label><strong id="insp-email">—</strong></div>
+        <div class="kv"><label>Subject (<code>sub</code>)</label><code id="insp-sub">—</code></div>
+        <div class="kv"><label>Roles</label><div id="insp-roles" class="pill-wrap"></div></div>
+        <div class="kv"><label>Permissions</label><div id="insp-perms" class="pill-wrap"></div></div>
+        <div class="kv"><label>Token Expires</label><strong id="insp-exp">—</strong></div>
+        <div class="kv"><label>Refresh Rotations</label><strong id="insp-rotations">0</strong></div>
+      </div>
+
+      <div class="inspector-actions">
+        <button class="btn btn-secondary btn-sm" id="btn-rotate-token" type="button">Rotate Refresh Token Now</button>
+        <a class="btn btn-outline btn-sm" id="link-manage-mfa" href="http://localhost:8080/login?org_slug=novashop" target="_blank" rel="noreferrer">Manage MFA / Sessions &nearr;</a>
+        <a class="btn btn-outline btn-sm" href="/auth/logout">OIDC Logout</a>
+      </div>
+
+      <h4 class="mini-title">Decoded Access Token Claims</h4>
+      <pre id="insp-claims-json" class="code-box"></pre>
+
+      <h4 class="mini-title">OIDC <code>/oauth2/userinfo</code></h4>
+      <pre id="insp-userinfo-json" class="code-box"></pre>
+    </div>
+  </aside>
+
+  <!-- ==================== DEMO ACCOUNTS MODAL ==================== -->
+  <div id="guide-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="drawer-head">
+        <h3>Try NovaShop with Keyward</h3>
+        <button class="close-btn" id="btn-close-guide" type="button">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="panel-sub">
+          NovaShop auto-provisions the <code>novashop</code> organization, roles, permissions, and two demo accounts on Keyward:
+        </p>
+
+        <div class="cred-card">
+          <div>
+            <span class="chip chip-indigo">Role: customer</span>
+            <h4>Sam Shopper</h4>
+            <p class="mono-sm">Email: <strong>shopper@novashop.test</strong> &nbsp;|&nbsp; Pass: <strong>Shopper123!</strong></p>
+            <small>Permissions: <code>orders:create</code> — Can checkout &amp; view own orders; blocked (<code>403</code>) from Store Manager.</small>
+          </div>
+          <button class="btn btn-ghost btn-sm" data-copy="shopper@novashop.test" type="button">Copy Email</button>
+        </div>
+
+        <div class="cred-card">
+          <div>
+            <span class="chip chip-emerald">Role: store-admin</span>
+            <h4>Maya Manager</h4>
+            <p class="mono-sm">Email: <strong>manager@novashop.test</strong> &nbsp;|&nbsp; Pass: <strong>Manager123!</strong></p>
+            <small>Permissions: <code>orders:create</code>, <code>orders:read_all</code>, <code>products:manage</code> — Unlocks full Store Manager &amp; all-customer orders.</small>
+          </div>
+          <button class="btn btn-ghost btn-sm" data-copy="manager@novashop.test" type="button">Copy Email</button>
+        </div>
+
+        <div class="cred-card subtle">
+          <div>
+            <span class="chip">Self-Service Sign-Up</span>
+            <h4>Create Your Own Shopper Account</h4>
+            <small>Click <strong>Sign in with Keyward</strong>, then choose <strong>Create an account</strong> right on Keyward's login screen!</small>
+          </div>
+          <a class="btn btn-primary btn-sm" href="/auth/login?prompt=login">Launch Keyward</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>

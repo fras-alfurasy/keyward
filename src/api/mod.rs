@@ -12,14 +12,22 @@ pub mod protocols;
 pub mod ui;
 
 use crate::core::CoreServices;
-use axum::http::HeaderValue;
+use axum::http::{header, HeaderName, HeaderValue, Method};
 use axum::routing::{delete, get, post};
 use axum::Router;
+use tower_http::cors::CorsLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
 
 pub fn build_router(core: CoreServices) -> Router {
-    Router::new()
+    let cors_origins: Vec<HeaderValue> = core
+        .config
+        .cors_origins
+        .iter()
+        .filter_map(|origin| HeaderValue::from_str(origin).ok())
+        .collect();
+
+    let app = Router::new()
         // Embedded Website, Docs Portal (multi-page), Login UI & Admin Console (single-binary rust-embed)
         .route("/", get(ui::landing_page))
         .route("/docs", get(ui::docs_page))
@@ -386,5 +394,28 @@ pub fn build_router(core: CoreServices) -> Router {
             axum::http::header::X_FRAME_OPTIONS,
             HeaderValue::from_static("DENY"),
         ))
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http());
+
+    if cors_origins.is_empty() {
+        app
+    } else {
+        let cors = CorsLayer::new()
+            .allow_origin(cors_origins)
+            .allow_methods([
+                Method::GET,
+                Method::POST,
+                Method::PUT,
+                Method::PATCH,
+                Method::DELETE,
+                Method::OPTIONS,
+            ])
+            .allow_headers([
+                header::AUTHORIZATION,
+                header::CONTENT_TYPE,
+                header::ACCEPT,
+                HeaderName::from_static("x-csrf-token"),
+            ])
+            .allow_credentials(true);
+        app.layer(cors)
+    }
 }

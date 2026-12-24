@@ -19,7 +19,7 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        CARGO_FEATURES: postgres
+        CARGO_FEATURES: postgres,ldap,saml
     restart: unless-stopped
     depends_on:
       postgres:
@@ -31,8 +31,14 @@ services:
     environment:
       KEYWARD_LISTEN_ADDR: 0.0.0.0:8080
       KEYWARD_DATABASE_URL: postgres://keyward:keyward_dev_password@postgres:5432/keyward
-      KEYWARD_ISSUER_URL: http://localhost:8080
+      KEYWARD_ISSUER_URL: ${KEYWARD_ISSUER_URL:-http://localhost:8080}
       KEYWARD_ADMIN_API_KEY: ${KEYWARD_ADMIN_API_KEY:-dev-admin-secret}
+      # Root route mode: "landing" (default VPS showcase), "login" (redirect / -> /login), or "admin"
+      KEYWARD_ROOT_MODE: ${KEYWARD_ROOT_MODE:-landing}
+      # Optional declarative GitOps manifest applied idempotently on every container boot:
+      # KEYWARD_BOOTSTRAP_CONFIG: /app/config/seed-identity.yaml
+      # Optional comma-separated CORS allowed origins for external browser SPAs:
+      KEYWARD_CORS_ORIGINS: ${KEYWARD_CORS_ORIGINS:-http://localhost:3000}
       # Optional OpenTelemetry OTLP/HTTP metrics endpoint:
       # KEYWARD_OTLP_ENDPOINT: http://otel-collector:4318/v1/metrics
       RUST_LOG: keyward=info,tower_http=info
