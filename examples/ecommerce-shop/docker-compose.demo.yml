@@ -7,11 +7,10 @@
 services:
   keyward:
     volumes:
-      - ./config:/app/config:ro
-      - ./examples/ecommerce-shop/keyward-shop.yaml:/app/config/keyward-shop.yaml:ro
+      - ./examples/ecommerce-shop/keyward-shop.yaml:/app/bootstrap/keyward-shop.yaml:ro
     environment:
       # Auto-apply NovaShop's org, roles, permissions, and OAuth 2.1 client on every boot!
-      KEYWARD_BOOTSTRAP_CONFIG: /app/config/keyward-shop.yaml
+      KEYWARD_BOOTSTRAP_CONFIG: /app/bootstrap/keyward-shop.yaml
       KEYWARD_CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
 
   novashop:
