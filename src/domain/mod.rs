@@ -1,5 +1,6 @@
 pub mod audit;
 pub mod error;
+pub mod federation;
 pub mod hook;
 pub mod ids;
 pub mod lifecycle;

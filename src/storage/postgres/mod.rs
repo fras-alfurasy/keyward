@@ -31,6 +31,7 @@ use uuid::Uuid;
 
 mod phase5;
 mod phase6;
+mod phase7;
 
 static POSTGRES_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations/postgres");
 
@@ -665,6 +666,8 @@ struct ClientRow {
     allowed_scopes: sqlx::types::Json<Vec<String>>,
     grant_types: sqlx::types::Json<Vec<String>>,
     public_key_pem: Option<String>,
+    post_logout_redirect_uris: sqlx::types::Json<Vec<String>>,
+    backchannel_logout_uri: Option<String>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -685,6 +688,8 @@ impl TryFrom<ClientRow> for OAuthClient {
             allowed_scopes: r.allowed_scopes.0,
             grant_types: r.grant_types.0,
             public_key_pem: r.public_key_pem,
+            post_logout_redirect_uris: r.post_logout_redirect_uris.0,
+            backchannel_logout_uri: r.backchannel_logout_uri,
             created_at: r.created_at,
             updated_at: r.updated_at,
         })
@@ -696,8 +701,8 @@ impl ClientRepository for PostgresStorage {
     async fn create(&self, client: &OAuthClient) -> Result<(), DomainError> {
         sqlx::query(
             "INSERT INTO oauth_clients
-             (id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, created_at, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+             (id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
         )
         .bind(client.id.as_uuid())
         .bind(client.org_id.as_uuid())
@@ -710,6 +715,8 @@ impl ClientRepository for PostgresStorage {
         .bind(sqlx::types::Json(&client.allowed_scopes))
         .bind(sqlx::types::Json(&client.grant_types))
         .bind(&client.public_key_pem)
+        .bind(sqlx::types::Json(&client.post_logout_redirect_uris))
+        .bind(&client.backchannel_logout_uri)
         .bind(client.created_at)
         .bind(client.updated_at)
         .execute(&self.pool)
@@ -720,7 +727,7 @@ impl ClientRepository for PostgresStorage {
 
     async fn get_by_id(&self, id: OAuthClientRecordId) -> Result<Option<OAuthClient>, DomainError> {
         let row = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at
              FROM oauth_clients WHERE id = $1",
         )
         .bind(id.as_uuid())
@@ -732,7 +739,7 @@ impl ClientRepository for PostgresStorage {
 
     async fn get_by_client_id(&self, client_id: &str) -> Result<Option<OAuthClient>, DomainError> {
         let row = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at
              FROM oauth_clients WHERE client_id = $1",
         )
         .bind(client_id)
@@ -744,7 +751,7 @@ impl ClientRepository for PostgresStorage {
 
     async fn list_by_project(&self, project_id: ProjectId) -> Result<Vec<OAuthClient>, DomainError> {
         let rows = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at
              FROM oauth_clients WHERE project_id = $1 ORDER BY created_at DESC",
         )
         .bind(project_id.as_uuid())
@@ -754,11 +761,23 @@ impl ClientRepository for PostgresStorage {
         rows.into_iter().map(TryInto::try_into).collect()
     }
 
+    async fn list_by_org(&self, org_id: OrgId) -> Result<Vec<OAuthClient>, DomainError> {
+        let rows = sqlx::query_as::<_, ClientRow>(
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at
+             FROM oauth_clients WHERE org_id = $1 ORDER BY created_at DESC",
+        )
+        .bind(org_id.as_uuid())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        rows.into_iter().map(TryInto::try_into).collect()
+    }
+
     async fn update(&self, client: &OAuthClient) -> Result<(), DomainError> {
         let res = sqlx::query(
             "UPDATE oauth_clients
-             SET name = $1, client_secret_hash = $2, redirect_uris = $3, allowed_scopes = $4, grant_types = $5, public_key_pem = $6, updated_at = $7
-             WHERE id = $8",
+             SET name = $1, client_secret_hash = $2, redirect_uris = $3, allowed_scopes = $4, grant_types = $5, public_key_pem = $6, post_logout_redirect_uris = $7, backchannel_logout_uri = $8, updated_at = $9
+             WHERE id = $10",
         )
         .bind(&client.name)
         .bind(&client.client_secret_hash)
@@ -766,6 +785,8 @@ impl ClientRepository for PostgresStorage {
         .bind(sqlx::types::Json(&client.allowed_scopes))
         .bind(sqlx::types::Json(&client.grant_types))
         .bind(&client.public_key_pem)
+        .bind(sqlx::types::Json(&client.post_logout_redirect_uris))
+        .bind(&client.backchannel_logout_uri)
         .bind(client.updated_at)
         .bind(client.id.as_uuid())
         .execute(&self.pool)

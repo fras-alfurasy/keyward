@@ -8,11 +8,14 @@ use crate::core::telemetry::KeywardMetrics;
 use crate::core::wasm::WasmRunner;
 use crate::domain::audit::AuditLogEntry;
 use crate::domain::error::DomainError;
-use crate::domain::ids::{OrgId, RefreshTokenId, TokenFamilyId, UserId};
+use crate::domain::federation::{DeviceCodeRecord, DeviceCodeStatus};
+use crate::domain::ids::{DeviceCodeId, OrgId, RefreshTokenId, SessionId, TokenFamilyId, UserId};
 use crate::domain::oauth::{AuthorizationCode, ClientType, OAuthClient, RefreshToken};
 use crate::storage::Storage;
 use base64::Engine;
 use chrono::{Duration, Utc};
+use rand::rngs::OsRng;
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -20,6 +23,7 @@ use url::Url;
 use uuid::Uuid;
 
 pub const GRANT_TYPE_TOKEN_EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
+pub const GRANT_TYPE_DEVICE_CODE: &str = "urn:ietf:params:oauth:grant-type:device_code";
 pub const CLIENT_ASSERTION_TYPE_JWT_BEARER: &str =
     "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
 pub const TOKEN_TYPE_ACCESS_TOKEN: &str = "urn:ietf:params:oauth:token-type:access_token";
@@ -210,12 +214,17 @@ impl OidcService {
             "jwks_uri": format!("{issuer}/.well-known/jwks.json"),
             "revocation_endpoint": format!("{issuer}/oauth2/revoke"),
             "introspection_endpoint": format!("{issuer}/oauth2/introspect"),
+            "device_authorization_endpoint": format!("{issuer}/oauth2/device_authorization"),
+            "end_session_endpoint": format!("{issuer}/oauth2/logout"),
+            "backchannel_logout_supported": true,
+            "backchannel_logout_session_supported": true,
             "response_types_supported": ["code"],
             "grant_types_supported": [
                 "authorization_code",
                 "client_credentials",
                 "refresh_token",
-                GRANT_TYPE_TOKEN_EXCHANGE
+                GRANT_TYPE_TOKEN_EXCHANGE,
+                GRANT_TYPE_DEVICE_CODE
             ],
             "subject_types_supported": ["public"],
             "id_token_signing_alg_values_supported": algs,
@@ -1444,6 +1453,522 @@ impl OidcService {
             extra,
         };
         self.keys.sign_jwt(&claims).await
+    }
+
+    // =========================================================================
+    // RFC 8628 OAuth 2.0 Device Authorization Grant
+    // =========================================================================
+
+    fn generate_user_code() -> String {
+        const ALPHABET: &[u8] = b"BCDFGHJKLMNPQRSTVWXZ23456789";
+        let mut out = String::with_capacity(9);
+        for i in 0..8 {
+            if i == 4 {
+                out.push('-');
+            }
+            let idx = OsRng.gen_range(0..ALPHABET.len());
+            out.push(ALPHABET[idx] as char);
+        }
+        out
+    }
+
+    pub async fn start_device_authorization(
+        &self,
+        client: &OAuthClient,
+        scope: Option<&str>,
+        meta: RequestMeta,
+    ) -> Result<Value, DomainError> {
+        if !client.supports_grant(GRANT_TYPE_DEVICE_CODE) {
+            return Err(DomainError::UnauthorizedClient(
+                "client is not authorized for urn:ietf:params:oauth:grant-type:device_code"
+                    .to_string(),
+            ));
+        }
+
+        let requested_scopes = parse_scope_list(scope);
+        let scopes = client.validate_scopes(&requested_scopes)?;
+        let scope_str = scopes.join(" ");
+
+        let raw_device_code = generate_random_token(32);
+        let user_code = Self::generate_user_code();
+        let now = Utc::now();
+        let expires_in = 600_i64;
+        let interval = 5_i32;
+
+        let record = DeviceCodeRecord {
+            id: DeviceCodeId::new(),
+            device_code_hash: sha256_b64url(&raw_device_code),
+            user_code: user_code.clone(),
+            client_id: client.client_id.clone(),
+            org_id: client.org_id,
+            scope: scope_str,
+            status: DeviceCodeStatus::Pending,
+            user_id: None,
+            interval_secs: interval,
+            last_polled_at: None,
+            expires_at: now + Duration::seconds(expires_in),
+            created_at: now,
+        };
+        self.storage.device_codes.create(&record).await?;
+
+        self.audit
+            .record(
+                AuditLogEntry::new(
+                    Some(client.org_id),
+                    Some(client.client_id.clone()),
+                    "oauth.device_code_issued",
+                    json!({ "client_id": client.client_id, "scope": record.scope }),
+                )
+                .with_request_context(meta.ip_address, meta.user_agent),
+            )
+            .await;
+
+        let issuer = self.config.issuer();
+        Ok(json!({
+            "device_code": raw_device_code,
+            "user_code": user_code,
+            "verification_uri": format!("{issuer}/device"),
+            "verification_uri_complete": format!("{issuer}/device?user_code={user_code}"),
+            "expires_in": expires_in,
+            "interval": interval,
+        }))
+    }
+
+    pub async fn decide_device_authorization(
+        &self,
+        user_code: &str,
+        user_id: UserId,
+        org_id: OrgId,
+        approve: bool,
+        meta: RequestMeta,
+    ) -> Result<(), DomainError> {
+        let normalized = user_code.trim().to_ascii_uppercase();
+        let record = self
+            .storage
+            .device_codes
+            .get_by_user_code(&normalized)
+            .await?
+            .ok_or_else(|| DomainError::NotFound("invalid or unknown user code".to_string()))?;
+
+        if record.org_id != org_id {
+            return Err(DomainError::AccessDenied(
+                "device code belongs to a different organization".to_string(),
+            ));
+        }
+        if record.expires_at <= Utc::now() {
+            return Err(DomainError::ExpiredToken(
+                "device verification code has expired".to_string(),
+            ));
+        }
+        if record.status != DeviceCodeStatus::Pending {
+            return Err(DomainError::InvalidRequest(
+                "device code has already been processed".to_string(),
+            ));
+        }
+
+        let next_status = if approve {
+            DeviceCodeStatus::Approved
+        } else {
+            DeviceCodeStatus::Denied
+        };
+        let updated = self
+            .storage
+            .device_codes
+            .update_decision(record.id, next_status, approve.then_some(user_id))
+            .await?;
+        if !updated {
+            return Err(DomainError::InvalidRequest(
+                "device code could not be updated".to_string(),
+            ));
+        }
+
+        self.audit
+            .record(
+                AuditLogEntry::new(
+                    Some(org_id),
+                    Some(user_id.to_string()),
+                    if approve {
+                        "oauth.device_approved"
+                    } else {
+                        "oauth.device_denied"
+                    },
+                    json!({ "client_id": record.client_id, "scope": record.scope }),
+                )
+                .with_request_context(meta.ip_address, meta.user_agent),
+            )
+            .await;
+
+        Ok(())
+    }
+
+    pub async fn device_code_grant(
+        &self,
+        client: &OAuthClient,
+        raw_device_code: &str,
+        meta: RequestMeta,
+    ) -> Result<TokenResponse, DomainError> {
+        if !client.supports_grant(GRANT_TYPE_DEVICE_CODE) {
+            return Err(DomainError::UnauthorizedClient(
+                "client is not authorized for device_code grant".to_string(),
+            ));
+        }
+
+        let record = self
+            .storage
+            .device_codes
+            .get_by_device_code_hash(&sha256_b64url(raw_device_code.trim()))
+            .await?
+            .ok_or_else(|| DomainError::InvalidGrant("invalid device_code".to_string()))?;
+
+        if record.client_id != client.client_id {
+            return Err(DomainError::InvalidGrant(
+                "device_code does not belong to this client".to_string(),
+            ));
+        }
+
+        let now = Utc::now();
+        if record.expires_at <= now {
+            return Err(DomainError::ExpiredToken(
+                "device_code has expired".to_string(),
+            ));
+        }
+
+        match record.status {
+            DeviceCodeStatus::Pending => {
+                let _ = self.storage.device_codes.touch_polled(record.id, now).await;
+                return Err(DomainError::AuthorizationPending(
+                    "authorization is still pending user approval".to_string(),
+                ));
+            }
+            DeviceCodeStatus::Denied => {
+                return Err(DomainError::AccessDenied(
+                    "the end-user denied the device authorization request".to_string(),
+                ));
+            }
+            DeviceCodeStatus::Consumed => {
+                return Err(DomainError::InvalidGrant(
+                    "device_code has already been redeemed".to_string(),
+                ));
+            }
+            DeviceCodeStatus::Approved => {}
+        }
+
+        let user_id = record
+            .user_id
+            .ok_or_else(|| DomainError::InvalidGrant("approved device code missing user".to_string()))?;
+
+        if !self.storage.device_codes.mark_consumed(record.id).await? {
+            return Err(DomainError::InvalidGrant(
+                "device_code has already been redeemed".to_string(),
+            ));
+        }
+
+        let user = self
+            .storage
+            .users
+            .get_by_id(user_id)
+            .await?
+            .ok_or_else(|| DomainError::InvalidGrant("user not found".to_string()))?;
+        if !user.active {
+            return Err(DomainError::InvalidGrant("user is inactive".to_string()));
+        }
+
+        let scopes = parse_scope_list(Some(&record.scope));
+        let access = self
+            .storage
+            .permissions
+            .resolve_effective_access(user.id, client.project_id)
+            .await?;
+
+        let extra_claims = self
+            .wasm
+            .run_pre_token_issue(
+                user.org_id,
+                json!({
+                    "org_id": user.org_id,
+                    "project_id": client.project_id,
+                    "client_id": client.client_id,
+                    "user_id": user.id,
+                    "email": user.email,
+                    "username": user.username,
+                    "roles": access.roles,
+                    "permissions": access.permissions,
+                    "scope": record.scope,
+                    "grant_type": GRANT_TYPE_DEVICE_CODE,
+                }),
+            )
+            .await?;
+
+        let access_token = self
+            .issue_user_access_token(
+                &user.id.to_string(),
+                client,
+                None,
+                &record.scope,
+                access.roles.clone(),
+                access.permissions.clone(),
+                None,
+                extra_claims.clone(),
+            )
+            .await?;
+
+        let id_token = if scopes.iter().any(|s| s == "openid") {
+            Some(
+                self.issue_id_token(
+                    &user,
+                    client,
+                    &scopes,
+                    None,
+                    access.roles,
+                    access.permissions,
+                    extra_claims,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
+
+        let refresh_token = if scopes.iter().any(|s| s == "offline_access")
+            && client.supports_grant("refresh_token")
+        {
+            let raw_rt = generate_random_token(48);
+            let rt = RefreshToken {
+                id: RefreshTokenId::new(),
+                token_hash: sha256_b64url(&raw_rt),
+                family_id: TokenFamilyId::new(),
+                client_id: client.client_id.clone(),
+                user_id: user.id,
+                org_id: user.org_id,
+                scope: record.scope.clone(),
+                expires_at: now
+                    + Duration::seconds(self.config.tokens.refresh_token_ttl_secs as i64),
+                revoked_at: None,
+                replaced_by_id: None,
+                created_at: now,
+            };
+            self.storage.refresh_tokens.create(&rt).await?;
+            Some(raw_rt)
+        } else {
+            None
+        };
+
+        self.metrics
+            .record_token_issued(GRANT_TYPE_DEVICE_CODE, "succeeded");
+        self.audit
+            .record(
+                AuditLogEntry::new(
+                    Some(user.org_id),
+                    Some(user.id.to_string()),
+                    "token.issued",
+                    json!({
+                        "grant_type": GRANT_TYPE_DEVICE_CODE,
+                        "client_id": client.client_id,
+                        "scope": record.scope,
+                    }),
+                )
+                .with_request_context(meta.ip_address, meta.user_agent),
+            )
+            .await;
+
+        Ok(TokenResponse {
+            access_token,
+            token_type: "Bearer",
+            expires_in: self.config.tokens.access_token_ttl_secs,
+            scope: record.scope,
+            issued_token_type: None,
+            refresh_token,
+            id_token,
+        })
+    }
+
+    // =========================================================================
+    // OIDC RP-Initiated Logout & Back-Channel Logout (RFC 8417 / OIDC Logout 1.0)
+    // =========================================================================
+
+    pub async fn sign_backchannel_logout_token(
+        &self,
+        client_id: &str,
+        user_id: UserId,
+        session_id: Option<SessionId>,
+    ) -> Result<String, DomainError> {
+        let now = Utc::now();
+        let mut claims = json!({
+            "iss": self.config.issuer(),
+            "sub": user_id.to_string(),
+            "aud": client_id,
+            "iat": now.timestamp(),
+            "exp": (now + Duration::minutes(2)).timestamp(),
+            "jti": Uuid::now_v7().to_string(),
+            "events": {
+                "http://schemas.openid.net/event/backchannel-logout": {}
+            }
+        });
+        if let Some(sid) = session_id {
+            claims["sid"] = json!(sid.to_string());
+        }
+        self.keys.sign_jwt(&claims).await
+    }
+
+    pub async fn dispatch_backchannel_logouts(
+        &self,
+        org_id: OrgId,
+        user_id: UserId,
+        session_id: Option<SessionId>,
+    ) -> usize {
+        let clients = match self.storage.clients.list_by_org(org_id).await {
+            Ok(c) => c,
+            Err(err) => {
+                tracing::warn!(org_id = %org_id, error = %err, "failed to load org clients for backchannel logout");
+                return 0;
+            }
+        };
+
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(5))
+            .user_agent("Keyward-BackchannelLogout/1.0")
+            .build()
+            .expect("valid reqwest client");
+
+        let mut delivered = 0usize;
+        for client in clients {
+            let Some(uri) = &client.backchannel_logout_uri else {
+                continue;
+            };
+            let Ok(logout_token) = self
+                .sign_backchannel_logout_token(&client.client_id, user_id, session_id)
+                .await
+            else {
+                continue;
+            };
+
+            match http
+                .post(uri)
+                .form(&[("logout_token", logout_token.as_str())])
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status().is_success() => {
+                    delivered += 1;
+                }
+                Ok(resp) => {
+                    tracing::warn!(
+                        client_id = %client.client_id,
+                        uri = %uri,
+                        status = %resp.status(),
+                        "backchannel logout RP returned non-2xx"
+                    );
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        client_id = %client.client_id,
+                        uri = %uri,
+                        error = %err,
+                        "backchannel logout delivery failed"
+                    );
+                }
+            }
+        }
+
+        delivered
+    }
+
+    pub async fn rp_initiated_logout(
+        &self,
+        raw_session_token: Option<&str>,
+        id_token_hint: Option<&str>,
+        client_id_param: Option<&str>,
+        post_logout_redirect_uri: Option<&str>,
+        state: Option<&str>,
+        meta: RequestMeta,
+    ) -> Result<(Option<String>, usize), DomainError> {
+        let mut org_id: Option<OrgId> = None;
+        let mut user_id: Option<UserId> = None;
+        let mut session_id: Option<SessionId> = None;
+        let mut hint_client_id: Option<String> = client_id_param.map(str::to_string);
+
+        if let Some(id_tok) = id_token_hint.filter(|s| !s.trim().is_empty()) {
+            let claims = self
+                .keys
+                .verify_jwt::<IdTokenClaims>(id_tok, &self.config.issuer())
+                .await?;
+            hint_client_id = Some(claims.aud.clone());
+            if let Ok(uid) = claims.sub.parse::<UserId>() {
+                user_id = Some(uid);
+            }
+            if let Ok(oid) = claims.org_id.parse::<OrgId>() {
+                org_id = Some(oid);
+            }
+        }
+
+        if let Some(raw) = raw_session_token {
+            if let Ok(Some(sess)) = self
+                .storage
+                .sessions
+                .get_by_token_hash(&sha256_b64url(raw))
+                .await
+            {
+                org_id = Some(sess.org_id);
+                user_id = Some(sess.user_id);
+                session_id = Some(sess.id);
+                let _ = self.storage.sessions.revoke(sess.id, Utc::now()).await;
+            }
+        }
+
+        // Validate post_logout_redirect_uri against registered client URIs (prevent open redirects!)
+        let validated_redirect = if let Some(target) = post_logout_redirect_uri.filter(|s| !s.trim().is_empty()) {
+            let cid = hint_client_id.as_deref().ok_or_else(|| {
+                DomainError::InvalidRequest(
+                    "id_token_hint or client_id is required when post_logout_redirect_uri is provided"
+                        .to_string(),
+                )
+            })?;
+            let client = self
+                .storage
+                .clients
+                .get_by_client_id(cid)
+                .await?
+                .ok_or_else(|| DomainError::InvalidClient("unknown client_id".to_string()))?;
+            if !client.allows_post_logout_redirect_uri(target) {
+                return Err(DomainError::InvalidRequest(
+                    "post_logout_redirect_uri is not registered for this client".to_string(),
+                ));
+            }
+            let mut url = Url::parse(target)
+                .map_err(|e| DomainError::InvalidRequest(format!("invalid redirect uri: {e}")))?;
+            if let Some(st) = state.filter(|s| !s.is_empty()) {
+                url.query_pairs_mut().append_pair("state", st);
+            }
+            Some(url.to_string())
+        } else {
+            None
+        };
+
+        let backchannel_count = if let (Some(oid), Some(uid)) = (org_id, user_id) {
+            self.dispatch_backchannel_logouts(oid, uid, session_id).await
+        } else {
+            0
+        };
+
+        if org_id.is_some() || user_id.is_some() {
+            self.audit
+                .record(
+                    AuditLogEntry::new(
+                        org_id,
+                        user_id.map(|u| u.to_string()),
+                        "oidc.rp_initiated_logout",
+                        json!({
+                            "session_id": session_id,
+                            "backchannel_notified": backchannel_count,
+                            "redirected": validated_redirect.is_some(),
+                        }),
+                    )
+                    .with_request_context(meta.ip_address, meta.user_agent),
+                )
+                .await;
+        }
+
+        Ok((validated_redirect, backchannel_count))
     }
 }
 

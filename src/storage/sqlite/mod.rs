@@ -30,6 +30,7 @@ use std::str::FromStr;
 
 mod phase5;
 mod phase6;
+mod phase7;
 
 static SQLITE_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations/sqlite");
 
@@ -703,6 +704,8 @@ struct ClientRow {
     allowed_scopes: String,
     grant_types: String,
     public_key_pem: Option<String>,
+    post_logout_redirect_uris: String,
+    backchannel_logout_uri: Option<String>,
     created_at: String,
     updated_at: String,
 }
@@ -726,6 +729,11 @@ impl TryFrom<ClientRow> for OAuthClient {
             grant_types: serde_json::from_str(&r.grant_types)
                 .map_err(|e| DomainError::Storage(format!("invalid grant_types json: {e}")))?,
             public_key_pem: r.public_key_pem,
+            post_logout_redirect_uris: serde_json::from_str(&r.post_logout_redirect_uris)
+                .map_err(|e| {
+                    DomainError::Storage(format!("invalid post_logout_redirect_uris json: {e}"))
+                })?,
+            backchannel_logout_uri: r.backchannel_logout_uri,
             created_at: parse_dt(&r.created_at)?,
             updated_at: parse_dt(&r.updated_at)?,
         })
@@ -741,11 +749,13 @@ impl ClientRepository for SqliteStorage {
             .map_err(|e| DomainError::Internal(e.to_string()))?;
         let grant_types = serde_json::to_string(&client.grant_types)
             .map_err(|e| DomainError::Internal(e.to_string()))?;
+        let post_logout_redirect_uris = serde_json::to_string(&client.post_logout_redirect_uris)
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
 
         sqlx::query(
             "INSERT INTO oauth_clients
-             (id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(client.id.to_string())
         .bind(client.org_id.to_string())
@@ -758,6 +768,8 @@ impl ClientRepository for SqliteStorage {
         .bind(allowed_scopes)
         .bind(grant_types)
         .bind(&client.public_key_pem)
+        .bind(post_logout_redirect_uris)
+        .bind(&client.backchannel_logout_uri)
         .bind(fmt_dt(client.created_at))
         .bind(fmt_dt(client.updated_at))
         .execute(&self.pool)
@@ -768,7 +780,7 @@ impl ClientRepository for SqliteStorage {
 
     async fn get_by_id(&self, id: OAuthClientRecordId) -> Result<Option<OAuthClient>, DomainError> {
         let row = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at
              FROM oauth_clients WHERE id = ?",
         )
         .bind(id.to_string())
@@ -780,7 +792,7 @@ impl ClientRepository for SqliteStorage {
 
     async fn get_by_client_id(&self, client_id: &str) -> Result<Option<OAuthClient>, DomainError> {
         let row = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at
              FROM oauth_clients WHERE client_id = ?",
         )
         .bind(client_id)
@@ -792,10 +804,22 @@ impl ClientRepository for SqliteStorage {
 
     async fn list_by_project(&self, project_id: ProjectId) -> Result<Vec<OAuthClient>, DomainError> {
         let rows = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at
              FROM oauth_clients WHERE project_id = ? ORDER BY created_at DESC",
         )
         .bind(project_id.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        rows.into_iter().map(TryInto::try_into).collect()
+    }
+
+    async fn list_by_org(&self, org_id: OrgId) -> Result<Vec<OAuthClient>, DomainError> {
+        let rows = sqlx::query_as::<_, ClientRow>(
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at
+             FROM oauth_clients WHERE org_id = ? ORDER BY created_at DESC",
+        )
+        .bind(org_id.to_string())
         .fetch_all(&self.pool)
         .await
         .map_err(map_sqlx_error)?;
@@ -809,10 +833,12 @@ impl ClientRepository for SqliteStorage {
             .map_err(|e| DomainError::Internal(e.to_string()))?;
         let grant_types = serde_json::to_string(&client.grant_types)
             .map_err(|e| DomainError::Internal(e.to_string()))?;
+        let post_logout_redirect_uris = serde_json::to_string(&client.post_logout_redirect_uris)
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
 
         let res = sqlx::query(
             "UPDATE oauth_clients
-             SET name = ?, client_secret_hash = ?, redirect_uris = ?, allowed_scopes = ?, grant_types = ?, public_key_pem = ?, updated_at = ?
+             SET name = ?, client_secret_hash = ?, redirect_uris = ?, allowed_scopes = ?, grant_types = ?, public_key_pem = ?, post_logout_redirect_uris = ?, backchannel_logout_uri = ?, updated_at = ?
              WHERE id = ?",
         )
         .bind(&client.name)
@@ -821,6 +847,8 @@ impl ClientRepository for SqliteStorage {
         .bind(allowed_scopes)
         .bind(grant_types)
         .bind(&client.public_key_pem)
+        .bind(post_logout_redirect_uris)
+        .bind(&client.backchannel_logout_uri)
         .bind(fmt_dt(client.updated_at))
         .bind(client.id.to_string())
         .execute(&self.pool)

@@ -580,6 +580,9 @@ pub struct CreateClientRequest {
     #[serde(default)]
     pub grant_types: Vec<String>,
     pub public_key_pem: Option<String>,
+    #[serde(default)]
+    pub post_logout_redirect_uris: Vec<String>,
+    pub backchannel_logout_uri: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -597,6 +600,8 @@ pub struct UpdateClientRequest {
     pub allowed_scopes: Option<Vec<String>>,
     pub grant_types: Option<Vec<String>>,
     pub public_key_pem: Option<String>,
+    pub post_logout_redirect_uris: Option<Vec<String>>,
+    pub backchannel_logout_uri: Option<String>,
 }
 
 pub async fn create_client(
@@ -662,6 +667,11 @@ pub async fn create_client(
         grant_types,
         public_key_pem: req
             .public_key_pem
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        post_logout_redirect_uris: req.post_logout_redirect_uris,
+        backchannel_logout_uri: req
+            .backchannel_logout_uri
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty()),
         created_at: now,
@@ -750,6 +760,13 @@ pub async fn update_client(
     if let Some(pem) = req.public_key_pem {
         let trimmed = pem.trim().to_string();
         client.public_key_pem = (!trimmed.is_empty()).then_some(trimmed);
+    }
+    if let Some(post_logout) = req.post_logout_redirect_uris {
+        client.post_logout_redirect_uris = post_logout;
+    }
+    if let Some(bcl) = req.backchannel_logout_uri {
+        let trimmed = bcl.trim().to_string();
+        client.backchannel_logout_uri = (!trimmed.is_empty()).then_some(trimmed);
     }
     client.updated_at = Utc::now();
     core.storage.clients.update(&client).await?;

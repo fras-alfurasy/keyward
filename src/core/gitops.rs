@@ -583,6 +583,10 @@ impl GitOpsService {
                                 allowed_scopes: client_spec.allowed_scopes.clone(),
                                 grant_types: client_spec.grant_types.clone(),
                                 public_key_pem: client_spec.public_key_pem.clone(),
+                                post_logout_redirect_uris: client_spec
+                                    .post_logout_redirect_uris
+                                    .clone(),
+                                backchannel_logout_uri: client_spec.backchannel_logout_uri.clone(),
                                 created_at: now,
                                 updated_at: now,
                             };

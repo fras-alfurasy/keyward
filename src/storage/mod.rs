@@ -7,12 +7,12 @@ pub mod sqlite;
 
 use crate::domain::error::DomainError;
 use crate::storage::traits::{
-    AuditLogRepository, AuthCodeRepository, AuthFlowRepository, ClientRepository, GroupRepository,
-    HealthRepository, OrgDomainRepository, OrgPolicyRepository, OrgRepository, OutboxRepository,
-    PasskeyRepository, PatRepository, PermissionRepository, ProjectRepository,
-    RefreshTokenRepository, RoleRepository, SessionRepository, SigningKeyRepository,
-    TotpRepository, UserRepository, VerificationTokenRepository, WasmHookRepository,
-    WebhookRepository,
+    AuditLogRepository, AuthCodeRepository, AuthFlowRepository, ClientRepository,
+    DeviceCodeRepository, GroupRepository, HealthRepository, IdpRepository, OrgDomainRepository,
+    OrgPolicyRepository, OrgRepository, OutboxRepository, PasskeyRepository, PatRepository,
+    PermissionRepository, ProjectRepository, RefreshTokenRepository, RoleRepository,
+    ScimTokenRepository, SessionRepository, SigningKeyRepository, TotpRepository, UserRepository,
+    VerificationTokenRepository, WasmHookRepository, WebhookRepository,
 };
 use anyhow::{bail, Result};
 use std::sync::Arc;
@@ -42,6 +42,9 @@ pub struct Storage {
     pub verification_tokens: Arc<dyn VerificationTokenRepository>,
     pub webhooks: Arc<dyn WebhookRepository>,
     pub outbox: Arc<dyn OutboxRepository>,
+    pub idps: Arc<dyn IdpRepository>,
+    pub device_codes: Arc<dyn DeviceCodeRepository>,
+    pub scim_tokens: Arc<dyn ScimTokenRepository>,
 }
 
 impl Storage {
@@ -92,6 +95,9 @@ impl Storage {
             + VerificationTokenRepository
             + WebhookRepository
             + OutboxRepository
+            + IdpRepository
+            + DeviceCodeRepository
+            + ScimTokenRepository
             + 'static,
     {
         Self {
@@ -117,7 +123,10 @@ impl Storage {
             pats: backend.clone(),
             verification_tokens: backend.clone(),
             webhooks: backend.clone(),
-            outbox: backend,
+            outbox: backend.clone(),
+            idps: backend.clone(),
+            device_codes: backend.clone(),
+            scim_tokens: backend,
         }
     }
 }

@@ -23,6 +23,8 @@
     domains: [],
     webhooks: [],
     outbox: [],
+    idps: [],
+    scimTokens: [],
     clients: [],
     hooks: [],
     auditItems: [],
@@ -54,6 +56,7 @@
     hooks: "Wasm Hooks",
     policies: "Policies & Domains",
     webhooks: "Webhooks & Outbox",
+    federation: "SSO & SCIM 2.0",
   };
 
   // =========================================================================
@@ -593,6 +596,8 @@
       state.hooks = [];
       state.webhooks = [];
       state.outbox = [];
+      state.idps = [];
+      state.scimTokens = [];
       state.auditItems = [];
       state.auditTotal = 0;
       state.activeProjectId = "";
@@ -604,7 +609,7 @@
     }
 
     try {
-      const [projects, users, hooks, auditPage, groups, orgPolicy, domains, webhooks, outbox] = await Promise.all([
+      const [projects, users, hooks, auditPage, groups, orgPolicy, domains, webhooks, outbox, idps, scimTokens] = await Promise.all([
         api(`/api/v1/orgs/${state.activeOrgId}/projects`),
         api(`/api/v1/orgs/${state.activeOrgId}/users`),
         api(`/api/v1/orgs/${state.activeOrgId}/hooks`),
@@ -614,6 +619,8 @@
         api(`/api/v1/orgs/${state.activeOrgId}/domains`),
         api(`/api/v1/orgs/${state.activeOrgId}/webhooks`),
         api(`/api/v1/orgs/${state.activeOrgId}/outbox?limit=50`),
+        api(`/api/v1/orgs/${state.activeOrgId}/identity-providers`),
+        api(`/api/v1/orgs/${state.activeOrgId}/scim-tokens`),
       ]);
 
       state.projects = Array.isArray(projects) ? projects : [];
@@ -624,6 +631,8 @@
       state.domains = Array.isArray(domains) ? domains : [];
       state.webhooks = Array.isArray(webhooks) ? webhooks : [];
       state.outbox = Array.isArray(outbox) ? outbox : [];
+      state.idps = Array.isArray(idps) ? idps : [];
+      state.scimTokens = Array.isArray(scimTokens) ? scimTokens : [];
       state.auditItems = Array.isArray(auditPage?.items) ? auditPage.items : [];
       state.auditTotal = Number(auditPage?.total ?? state.auditItems.length);
 
@@ -783,6 +792,7 @@
     $("count-hooks").textContent = state.connected ? String(state.hooks.length) : dash;
     $("count-domains").textContent = state.connected ? String(state.domains.length) : dash;
     $("count-webhooks").textContent = state.connected ? String(state.webhooks.length + state.outbox.length) : dash;
+    $("count-federation").textContent = state.connected ? String(state.idps.length + state.scimTokens.length) : dash;
   }
 
   // =========================================================================
@@ -939,6 +949,9 @@
         break;
       case "webhooks":
         renderWebhooksAndOutboxTab();
+        break;
+      case "federation":
+        renderFederationTab();
         break;
     }
   }
@@ -1963,7 +1976,11 @@
           : `<span class="badge ok">Public (PKCE)</span>`;
         const grantsHtml = (c.grant_types || [])
           .map((g) => {
-            const short = g.includes("token-exchange") ? "token-exchange" : g;
+            const short = g.includes("token-exchange")
+              ? "token-exchange"
+              : g.includes("device_code")
+              ? "device_code"
+              : g;
             return `<span class="badge" style="margin:2px 4px 2px 0;">${esc(short)}</span>`;
           })
           .join("");
@@ -2024,7 +2041,16 @@
               <label class="checkbox-pill"><input type="checkbox" name="grant" value="refresh_token" checked />refresh_token</label>
               <label class="checkbox-pill"><input type="checkbox" name="grant" value="client_credentials" />client_credentials</label>
               <label class="checkbox-pill"><input type="checkbox" name="grant" value="urn:ietf:params:oauth:grant-type:token-exchange" />RFC 8693 token-exchange</label>
+              <label class="checkbox-pill"><input type="checkbox" name="grant" value="urn:ietf:params:oauth:grant-type:device_code" />RFC 8628 device_code</label>
             </div>
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-c-post-logout">Post-Logout Redirect URIs (optional, OIDC Logout)</label>
+            <input type="text" id="d-c-post-logout" placeholder="https://app.example.com/signed-out" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-c-bcl">Back-Channel Logout URI (optional, RFC 8417)</label>
+            <input type="url" id="d-c-bcl" placeholder="https://app.example.com/oidc/backchannel-logout" />
           </div>
           <div class="field">
             <label class="field-label" for="d-c-pem">Public Key PEM (optional — RFC 7523 private_key_jwt)</label>
@@ -2057,6 +2083,12 @@
 
           const customId = drawer.querySelector("#d-c-id").value.trim();
           const pubPem = drawer.querySelector("#d-c-pem").value.trim();
+          const postLogoutUris = drawer
+            .querySelector("#d-c-post-logout")
+            .value.split(/[\n,]+/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+          const bclUri = drawer.querySelector("#d-c-bcl").value.trim();
           const payload = {
             name: drawer.querySelector("#d-c-name").value.trim(),
             ...(customId ? { client_id: customId } : {}),
@@ -2065,6 +2097,8 @@
             allowed_scopes: scopes,
             grant_types: grants,
             ...(pubPem ? { public_key_pem: pubPem } : {}),
+            ...(postLogoutUris.length ? { post_logout_redirect_uris: postLogoutUris } : {}),
+            ...(bclUri ? { backchannel_logout_uri: bclUri } : {}),
           };
           try {
             const res = await api(`/api/v1/projects/${state.activeProjectId}/clients`, {
@@ -2804,6 +2838,222 @@
   });
 
   // =========================================================================
+  // TAB: External SSO & SCIM 2.0 Provisioning (Phase 7)
+  // =========================================================================
+  function renderFederationTab() {
+    const idpBody = $("idps-tbody");
+    $("idps-total-badge").textContent = `${state.idps.length} provider${state.idps.length === 1 ? "" : "s"}`;
+    if (!state.connected || !state.activeOrgId) {
+      idpBody.innerHTML = `<tr><td colspan="5" class="empty-state">Select an organization to configure External SSO providers.</td></tr>`;
+    } else if (!state.idps.length) {
+      idpBody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>No external identity providers</strong>Click "+ Add Identity Provider" to connect Google, GitHub, Microsoft Entra ID, Okta, or generic OIDC.</td></tr>`;
+    } else {
+      idpBody.innerHTML = state.idps
+        .map((p) => {
+          const cbUrl = `${window.location.origin}/auth/sso/${p.slug}/callback`;
+          return `
+            <tr>
+              <td>
+                <strong>${esc(p.name)}</strong>
+                <div class="muted mono" style="font-size:11.5px;">slug: ${esc(p.slug)}</div>
+              </td>
+              <td>
+                <span class="badge blue">${esc(p.provider_type)}</span>
+                <div class="muted mono" style="font-size:11px;margin-top:4px;">${esc(cbUrl)}</div>
+              </td>
+              <td>
+                <span class="badge ${p.auto_create_user ? "ok" : "warn"}">${p.auto_create_user ? "JIT On" : "JIT Off"}</span>
+                <span class="badge ${p.auto_link_verified_email ? "purple" : ""}" style="margin-left:4px;">${p.auto_link_verified_email ? "Verified-Email Auto-Link" : "Strict Link"}</span>
+              </td>
+              <td>${p.enabled ? `<span class="badge ok"><span class="dot"></span>Enabled</span>` : `<span class="badge warn">Disabled</span>`}</td>
+              <td>
+                <div class="actions-cell">
+                  <button class="icon-btn" type="button" data-action="copy-text" data-val="${esc(cbUrl)}" data-tooltip="Copy Callback URL">${ICON.copy}</button>
+                  <button class="icon-btn danger" type="button" data-action="delete-idp" data-id="${esc(p.id)}" data-tooltip="Delete provider">${ICON.trash}</button>
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join("");
+    }
+
+    const scimBody = $("scim-tbody");
+    $("scim-total-badge").textContent = `${state.scimTokens.length} token${state.scimTokens.length === 1 ? "" : "s"}`;
+    if (!state.connected || !state.activeOrgId) {
+      scimBody.innerHTML = `<tr><td colspan="5" class="empty-state">Select an organization to manage SCIM 2.0 tokens.</td></tr>`;
+    } else if (!state.scimTokens.length) {
+      scimBody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>No SCIM 2.0 tokens issued</strong>Click "+ Issue SCIM Token" to connect Okta, Entra ID, or JumpCloud provisioning to <code>/scim/v2</code>.</td></tr>`;
+    } else {
+      scimBody.innerHTML = state.scimTokens
+        .map(
+          (t) => `
+            <tr>
+              <td><strong>${esc(t.name)}</strong></td>
+              <td class="mono muted">${esc(t.token_prefix)}…</td>
+              <td class="muted">${t.last_used_at ? esc(fmtDate(t.last_used_at)) : "Never"}</td>
+              <td>${t.revoked_at ? `<span class="badge danger">Revoked</span>` : `<span class="badge ok"><span class="dot"></span>Active</span>`}</td>
+              <td>
+                <div class="actions-cell">
+                  ${!t.revoked_at ? `<button class="icon-btn danger" type="button" data-action="revoke-scim-token" data-id="${esc(t.id)}" data-tooltip="Revoke SCIM token">${ICON.trash}</button>` : ""}
+                </div>
+              </td>
+            </tr>
+          `
+        )
+        .join("");
+    }
+  }
+
+  function openCreateIdpDrawer() {
+    if (!state.connected) return openAuthModal();
+    if (!state.activeOrgId) return toast("Select an organization first", "error");
+    openDrawer({
+      title: "Add External Identity Provider",
+      bodyHtml: `
+        <form id="drawer-form-idp">
+          <div class="grid-2">
+            <div class="field">
+              <label class="field-label" for="d-idp-type">Provider Preset</label>
+              <select id="d-idp-type">
+                <option value="google">Google (OIDC preset)</option>
+                <option value="github">GitHub (OAuth preset)</option>
+                <option value="microsoft">Microsoft Entra ID (OIDC preset)</option>
+                <option value="okta">Okta (OIDC)</option>
+                <option value="generic_oidc">Generic OIDC</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="d-idp-slug">Slug</label>
+              <input type="text" id="d-idp-slug" value="google" required />
+            </div>
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-idp-name">Display Name (shown on Login button)</label>
+            <input type="text" id="d-idp-name" value="Google" required />
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label class="field-label" for="d-idp-cid">Client ID</label>
+              <input type="text" id="d-idp-cid" required />
+            </div>
+            <div class="field">
+              <label class="field-label" for="d-idp-csec">Client Secret</label>
+              <input type="password" id="d-idp-csec" required />
+            </div>
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-idp-auth">Authorization URL (auto-filled for Google/GitHub/Microsoft)</label>
+            <input type="url" id="d-idp-auth" placeholder="Leave blank for preset" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-idp-tok">Token URL</label>
+            <input type="url" id="d-idp-tok" placeholder="Leave blank for preset" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-idp-ui">UserInfo URL</label>
+            <input type="url" id="d-idp-ui" placeholder="Leave blank for preset" />
+          </div>
+          <label class="checkbox-pill">
+            <input type="checkbox" id="d-idp-jit" checked />
+            Auto-create new users on first SSO login (JIT provisioning)
+          </label>
+          <label class="checkbox-pill" style="margin-top:8px;">
+            <input type="checkbox" id="d-idp-link" />
+            Auto-link existing account by email ONLY when IdP asserts email_verified=true
+          </label>
+        </form>
+      `,
+      footHtml: `
+        <button class="btn btn-secondary" type="button" id="d-cancel">Cancel</button>
+        <button class="btn btn-primary" type="submit" form="drawer-form-idp">Save Provider</button>
+      `,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        const typeEl = drawer.querySelector("#d-idp-type");
+        typeEl.addEventListener("change", () => {
+          const labels = { google: "Google", github: "GitHub", microsoft: "Microsoft", okta: "Okta", generic_oidc: "Corporate SSO" };
+          drawer.querySelector("#d-idp-slug").value = typeEl.value.replace("_oidc", "");
+          drawer.querySelector("#d-idp-name").value = labels[typeEl.value] || "SSO";
+        });
+        drawer.querySelector("#drawer-form-idp").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          try {
+            const created = await api(`/api/v1/orgs/${state.activeOrgId}/identity-providers`, {
+              method: "POST",
+              body: {
+                provider_type: typeEl.value,
+                slug: drawer.querySelector("#d-idp-slug").value.trim(),
+                name: drawer.querySelector("#d-idp-name").value.trim(),
+                client_id: drawer.querySelector("#d-idp-cid").value.trim(),
+                client_secret: drawer.querySelector("#d-idp-csec").value,
+                authorization_url: drawer.querySelector("#d-idp-auth").value.trim() || null,
+                token_url: drawer.querySelector("#d-idp-tok").value.trim() || null,
+                userinfo_url: drawer.querySelector("#d-idp-ui").value.trim() || null,
+                auto_create_user: drawer.querySelector("#d-idp-jit").checked,
+                auto_link_verified_email: drawer.querySelector("#d-idp-link").checked,
+                enabled: true,
+              },
+            });
+            toast(`Configured SSO provider "${created.name}"`, "success");
+            closeDrawer();
+            await loadOrgScopeData();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+      },
+    });
+  }
+
+  function openCreateScimTokenDrawer() {
+    if (!state.connected) return openAuthModal();
+    if (!state.activeOrgId) return toast("Select an organization first", "error");
+    openDrawer({
+      title: "Issue SCIM 2.0 Bearer Token",
+      bodyHtml: `
+        <form id="drawer-form-scim">
+          <div class="field">
+            <label class="field-label" for="d-scim-name">Integration Name</label>
+            <input type="text" id="d-scim-name" placeholder="Okta Directory Sync" required />
+            <p class="muted" style="font-size:12px;margin:5px 0 0;">SCIM 2.0 Base URL: <code>${esc(window.location.origin)}/scim/v2</code></p>
+          </div>
+          <div id="d-scim-secret-wrap" class="secret-callout hidden">
+            <div class="secret-callout-head"><span>One-Time SCIM Bearer Token (copy now)</span></div>
+            <pre class="code-box" id="d-scim-secret-pre"></pre>
+          </div>
+        </form>
+      `,
+      footHtml: `
+        <button class="btn btn-secondary" type="button" id="d-cancel">Close</button>
+        <button class="btn btn-primary" type="submit" form="drawer-form-scim">Generate Token</button>
+      `,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        drawer.querySelector("#d-scim-name").focus();
+        drawer.querySelector("#drawer-form-scim").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          try {
+            const res = await api(`/api/v1/orgs/${state.activeOrgId}/scim-tokens`, {
+              method: "POST",
+              body: { name: drawer.querySelector("#d-scim-name").value.trim() },
+            });
+            drawer.querySelector("#d-scim-secret-pre").textContent = res.token;
+            drawer.querySelector("#d-scim-secret-wrap").classList.remove("hidden");
+            toast("SCIM 2.0 bearer token generated — copy it now!", "success");
+            await loadOrgScopeData();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+      },
+    });
+  }
+
+  $("btn-new-idp").addEventListener("click", openCreateIdpDrawer);
+  $("btn-new-scim-token").addEventListener("click", openCreateScimTokenDrawer);
+
+  // =========================================================================
   // Delegated Table Action Handler (All Icon Buttons & Role Revoke Chips)
   // =========================================================================
   document.addEventListener("click", async (e) => {
@@ -3102,6 +3352,28 @@
           if (m) inspectOutboxDrawer(m);
           break;
         }
+
+        case "delete-idp": {
+          const p = state.idps.find((x) => x.id === id);
+          if (!p) break;
+          const ok = await confirmDialog({
+            title: `Remove SSO provider "${p.name}"?`,
+            message: "Users will no longer be able to sign in with this external provider.",
+            confirmText: "Delete Provider",
+          });
+          if (!ok) break;
+          await api(`/api/v1/identity-providers/${id}`, { method: "DELETE" });
+          toast(`Deleted SSO provider "${p.name}"`, "success");
+          await loadOrgScopeData();
+          break;
+        }
+
+        case "revoke-scim-token": {
+          await api(`/api/v1/scim-tokens/${id}`, { method: "DELETE" });
+          toast("SCIM 2.0 token revoked", "success");
+          await loadOrgScopeData();
+          break;
+        }
       }
     } catch (err) {
       toast(err.message, "error");
@@ -3122,6 +3394,9 @@
       { label: "Go to Sandboxed Wasm Hooks", sub: "Navigation", run: () => switchTab("hooks") },
       { label: "Go to Policies & Domains", sub: "Navigation", run: () => switchTab("policies") },
       { label: "Go to Webhooks & Dev Outbox", sub: "Navigation", run: () => switchTab("webhooks") },
+      { label: "Go to External SSO & SCIM 2.0", sub: "Navigation", run: () => switchTab("federation") },
+      { label: "Add External Identity Provider", sub: "Action", run: () => openCreateIdpDrawer() },
+      { label: "Issue SCIM 2.0 Provisioning Token", sub: "Action", run: () => openCreateScimTokenDrawer() },
       { label: "Create New Organization", sub: "Action", run: () => openCreateOrgDrawer(null) },
       { label: "Create New Project", sub: "Action", run: () => openCreateProjectDrawer(null) },
       { label: "Create New User", sub: "Action", run: () => openCreateUserDrawer() },

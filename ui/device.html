@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Device Activation — Keyward</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/logo.svg" />
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+  <div class="centered-wrap">
+    <div class="card login-card" style="max-width: 480px;">
+      <div class="brand">
+        <img src="/assets/logo.svg" alt="Keyward" style="width:30px;height:30px;display:block;border-radius:6px;" />
+        <span>Keyward Device Activation</span>
+      </div>
+
+      <div id="alert" class="alert hidden"></div>
+
+      <section id="step-signin">
+        <h1>Authorize CLI or Smart Device</h1>
+        <p class="muted">Sign in first, then enter the 8-character code displayed on your device (RFC 8628).</p>
+        <form id="form-device-login">
+          <label for="dev-org">Organization Slug</label>
+          <input id="dev-org" value="acme" required />
+          <label for="dev-id">Email or Username</label>
+          <input id="dev-id" placeholder="alice@acme.test" required />
+          <label for="dev-pwd">Password</label>
+          <input id="dev-pwd" type="password" required />
+          <button type="submit" class="full">Sign in to Continue</button>
+        </form>
+      </section>
+
+      <section id="step-approve" class="hidden">
+        <h1>Confirm Device Code</h1>
+        <p class="muted">Verify the code matches what is shown on your CLI, terminal, or TV screen.</p>
+        <label for="user-code">Device User Code</label>
+        <input id="user-code" placeholder="ABCD-EFGH" style="text-transform:uppercase;letter-spacing:0.14em;font-weight:700;text-align:center;" required />
+        <div class="row" style="margin-top: 16px;">
+          <button id="btn-device-deny" type="button" class="secondary">Deny</button>
+          <button id="btn-device-approve" type="button">Approve Device</button>
+        </div>
+      </section>
+
+      <div style="margin-top: 18px; text-align: center; display:flex; justify-content:center; gap:14px;">
+        <a href="/" class="muted" style="font-size: 12px;">&larr; Home</a>
+        <a href="/login" class="muted" style="font-size: 12px;">Login Portal</a>
+        <a href="/docs/sso-scim-device" class="muted" style="font-size: 12px;">Device Flow Docs</a>
+      </div>
+    </div>
+  </div>
+  <script>
+    (() => {
+      const qs = new URLSearchParams(window.location.search);
+      const elAlert = document.getElementById("alert");
+      const codeInput = document.getElementById("user-code");
+      let csrfToken = null;
+
+      if (qs.get("user_code")) codeInput.value = qs.get("user_code").toUpperCase();
+      if (qs.get("org_slug")) document.getElementById("dev-org").value = qs.get("org_slug");
+
+      function showAlert(msg, kind = "error") {
+        elAlert.textContent = msg;
+        elAlert.className = `alert ${kind}`;
+      }
+
+      document.getElementById("form-device-login").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        try {
+          const res = await fetch("/auth/login", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              org_slug: document.getElementById("dev-org").value.trim(),
+              identifier: document.getElementById("dev-id").value.trim(),
+              password: document.getElementById("dev-pwd").value,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error_description || data.error || "Sign in failed");
+          csrfToken = data.csrf_token;
+          document.getElementById("step-signin").classList.add("hidden");
+          document.getElementById("step-approve").classList.remove("hidden");
+          showAlert(`Signed in as ${data.user.email}. Confirm your device code below.`, "info");
+        } catch (err) {
+          showAlert(err.message);
+        }
+      });
+
+      async function sendDecision(approve) {
+        try {
+          const res = await fetch("/oauth2/device/decision", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              "Content-Type": "application/json",
+              "X-CSRF-Token": csrfToken || "",
+            },
+            body: JSON.stringify({ user_code: codeInput.value.trim(), approve }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error_description || data.error || "Decision failed");
+          showAlert(
+            approve
+              ? "Device authorized! You can return to your CLI or device now."
+              : "Device authorization denied.",
+            approve ? "success" : "info"
+          );
+        } catch (err) {
+          showAlert(err.message);
+        }
+      }
+
+      document.getElementById("btn-device-approve").addEventListener("click", () => sendDecision(true));
+      document.getElementById("btn-device-deny").addEventListener("click", () => sendDecision(false));
+    })();
+  </script>
+</body>
+</html>

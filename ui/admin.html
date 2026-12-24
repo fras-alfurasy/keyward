@@ -118,6 +118,16 @@
         <span class="nav-count" id="count-webhooks">—</span>
       </button>
 
+      <button class="nav-item" type="button" data-tab="federation">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10" />
+          <line x1="2" y1="12" x2="22" y2="12" />
+          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+        </svg>
+        <span class="nav-label">SSO &amp; SCIM 2.0</span>
+        <span class="nav-count" id="count-federation">—</span>
+      </button>
+
       <div class="rail-footer">
         <a href="/login?org_slug=acme" class="rail-link" target="_blank" rel="noopener">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -986,6 +996,67 @@
                     </tr>
                   </thead>
                   <tbody id="outbox-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== TAB: EXTERNAL SSO & SCIM 2.0 ==================== -->
+        <section id="tab-federation" class="hidden">
+          <div class="page-header">
+            <div>
+              <h1>External SSO &amp; SCIM 2.0 Provisioning</h1>
+              <p>Broker Google, GitHub, Microsoft Entra ID, Okta, or generic OIDC identity providers with JIT provisioning &amp; verified-email takeover protection, and issue org-scoped SCIM 2.0 bearer tokens.</p>
+            </div>
+            <div class="header-actions">
+              <a href="/docs/sso-scim-device" target="_blank" rel="noopener" class="btn btn-secondary">SSO &amp; SCIM Guide →</a>
+              <button class="btn btn-secondary" id="btn-new-scim-token" type="button">+ Issue SCIM Token</button>
+              <button class="btn btn-primary" id="btn-new-idp" type="button">+ Add Identity Provider</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>External Identity Providers (OIDC / Social SSO)</h2>
+              <span class="badge blue" id="idps-total-badge">0 providers</span>
+            </div>
+            <div class="panel-body flush">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Provider</th>
+                      <th>Type &amp; Callback URL</th>
+                      <th>JIT / Verified-Email Link</th>
+                      <th>Status</th>
+                      <th class="align-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="idps-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>SCIM 2.0 Provisioning Tokens</h2>
+              <span class="badge purple" id="scim-total-badge">0 tokens</span>
+            </div>
+            <div class="panel-body flush">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Token Name</th>
+                      <th>Prefix</th>
+                      <th>Last Used</th>
+                      <th>Status</th>
+                      <th class="align-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="scim-tbody"></tbody>
                 </table>
               </div>
             </div>

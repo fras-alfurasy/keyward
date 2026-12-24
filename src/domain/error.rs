@@ -29,6 +29,15 @@ pub enum DomainError {
     #[error("access denied: {0}")]
     AccessDenied(String),
 
+    #[error("authorization pending: {0}")]
+    AuthorizationPending(String),
+
+    #[error("slow down: {0}")]
+    SlowDown(String),
+
+    #[error("expired token: {0}")]
+    ExpiredToken(String),
+
     #[error("not found: {0}")]
     NotFound(String),
 

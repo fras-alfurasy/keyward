@@ -1,10 +1,14 @@
 use crate::domain::audit::{AuditLogEntry, AuditLogFilter, AuditLogPage};
 use crate::domain::error::DomainError;
+use crate::domain::federation::{
+    DeviceCodeRecord, DeviceCodeStatus, ExternalIdentity, IdentityProvider, ScimToken, SsoAuthState,
+};
 use crate::domain::hook::{HookType, WasmHook};
 use crate::domain::ids::{
-    BackupCodeId, FlowId, GroupId, OAuthClientRecordId, OrgDomainId, OrgId, PasskeyRecordId, PatId,
-    PermissionId, ProjectId, RefreshTokenId, RoleId, SessionId, TokenFamilyId, UserId,
-    VerificationTokenId, WasmHookId, WebAuthnChallengeId, WebhookId,
+    BackupCodeId, DeviceCodeId, FlowId, GroupId, IdpId, OAuthClientRecordId, OrgDomainId, OrgId,
+    PasskeyRecordId, PatId, PermissionId, ProjectId, RefreshTokenId, RoleId, ScimTokenId,
+    SessionId, TokenFamilyId, UserId, VerificationTokenId, WasmHookId, WebAuthnChallengeId,
+    WebhookId,
 };
 use crate::domain::lifecycle::{
     OutboxMessage, TokenPurpose, VerificationToken, WebhookDelivery, WebhookEndpoint,
@@ -104,6 +108,7 @@ pub trait ClientRepository: Send + Sync {
     async fn get_by_id(&self, id: OAuthClientRecordId) -> Result<Option<OAuthClient>, DomainError>;
     async fn get_by_client_id(&self, client_id: &str) -> Result<Option<OAuthClient>, DomainError>;
     async fn list_by_project(&self, project_id: ProjectId) -> Result<Vec<OAuthClient>, DomainError>;
+    async fn list_by_org(&self, org_id: OrgId) -> Result<Vec<OAuthClient>, DomainError>;
     async fn update(&self, client: &OAuthClient) -> Result<(), DomainError>;
     async fn delete(&self, id: OAuthClientRecordId) -> Result<bool, DomainError>;
 }
@@ -375,4 +380,71 @@ pub trait OutboxRepository: Send + Sync {
     async fn insert(&self, msg: &OutboxMessage) -> Result<(), DomainError>;
     async fn list_by_org(&self, org_id: OrgId, limit: i64) -> Result<Vec<OutboxMessage>, DomainError>;
     async fn clear_by_org(&self, org_id: OrgId) -> Result<u64, DomainError>;
+}
+
+#[async_trait]
+pub trait IdpRepository: Send + Sync {
+    async fn create(&self, idp: &IdentityProvider) -> Result<(), DomainError>;
+    async fn get_by_id(&self, id: IdpId) -> Result<Option<IdentityProvider>, DomainError>;
+    async fn get_by_org_and_slug(
+        &self,
+        org_id: OrgId,
+        slug: &str,
+    ) -> Result<Option<IdentityProvider>, DomainError>;
+    async fn list_by_org(&self, org_id: OrgId) -> Result<Vec<IdentityProvider>, DomainError>;
+    async fn delete(&self, id: IdpId) -> Result<bool, DomainError>;
+    async fn create_external_identity(&self, link: &ExternalIdentity) -> Result<(), DomainError>;
+    async fn get_external_identity(
+        &self,
+        provider_id: IdpId,
+        provider_subject: &str,
+    ) -> Result<Option<ExternalIdentity>, DomainError>;
+    async fn list_user_external_identities(
+        &self,
+        user_id: UserId,
+    ) -> Result<Vec<ExternalIdentity>, DomainError>;
+    async fn create_sso_state(&self, state: &SsoAuthState) -> Result<(), DomainError>;
+    async fn consume_sso_state(
+        &self,
+        state_hash: &str,
+        used_at: DateTime<Utc>,
+    ) -> Result<Option<SsoAuthState>, DomainError>;
+}
+
+#[async_trait]
+pub trait DeviceCodeRepository: Send + Sync {
+    async fn create(&self, record: &DeviceCodeRecord) -> Result<(), DomainError>;
+    async fn get_by_device_code_hash(
+        &self,
+        hash: &str,
+    ) -> Result<Option<DeviceCodeRecord>, DomainError>;
+    async fn get_by_user_code(
+        &self,
+        user_code: &str,
+    ) -> Result<Option<DeviceCodeRecord>, DomainError>;
+    async fn update_decision(
+        &self,
+        id: DeviceCodeId,
+        status: DeviceCodeStatus,
+        user_id: Option<UserId>,
+    ) -> Result<bool, DomainError>;
+    async fn touch_polled(
+        &self,
+        id: DeviceCodeId,
+        polled_at: DateTime<Utc>,
+    ) -> Result<(), DomainError>;
+    async fn mark_consumed(&self, id: DeviceCodeId) -> Result<bool, DomainError>;
+}
+
+#[async_trait]
+pub trait ScimTokenRepository: Send + Sync {
+    async fn create(&self, token: &ScimToken) -> Result<(), DomainError>;
+    async fn list_by_org(&self, org_id: OrgId) -> Result<Vec<ScimToken>, DomainError>;
+    async fn list_by_prefix(&self, prefix: &str) -> Result<Vec<ScimToken>, DomainError>;
+    async fn touch_last_used(
+        &self,
+        id: ScimTokenId,
+        used_at: DateTime<Utc>,
+    ) -> Result<(), DomainError>;
+    async fn revoke(&self, id: ScimTokenId, revoked_at: DateTime<Utc>) -> Result<bool, DomainError>;
 }

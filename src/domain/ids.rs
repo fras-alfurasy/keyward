@@ -79,3 +79,7 @@ define_id!(VerificationTokenId);
 define_id!(WebhookId);
 define_id!(WebhookDeliveryId);
 define_id!(OutboxMessageId);
+define_id!(IdpId);
+define_id!(ExternalIdentityId);
+define_id!(DeviceCodeId);
+define_id!(ScimTokenId);

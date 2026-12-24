@@ -1,10 +1,10 @@
 use crate::api::error::OAuthError;
 use crate::api::middleware::{
-    extract_basic_auth, extract_bearer_token, extract_csrf_header, extract_request_meta,
-    extract_session_cookie,
+    clear_session_cookie, extract_basic_auth, extract_bearer_token, extract_csrf_header,
+    extract_request_meta, extract_session_cookie,
 };
 use crate::core::crypto::constant_time_eq;
-use crate::core::oidc::{AuthorizeParams, GRANT_TYPE_TOKEN_EXCHANGE};
+use crate::core::oidc::{AuthorizeParams, GRANT_TYPE_DEVICE_CODE, GRANT_TYPE_TOKEN_EXCHANGE};
 use crate::core::CoreServices;
 use crate::domain::error::DomainError;
 use axum::extract::{Form, Query, State};
@@ -179,6 +179,8 @@ pub struct TokenRequestForm {
     pub requested_token_type: Option<String>,
     pub audience: Option<String>,
     pub resource: Option<String>,
+    // RFC 8628 Device Authorization Grant parameter
+    pub device_code: Option<String>,
 }
 
 pub async fn token(
@@ -259,6 +261,14 @@ pub async fn token(
                     audience,
                     meta,
                 )
+                .await?
+        }
+        GRANT_TYPE_DEVICE_CODE => {
+            let device_code = form.device_code.as_deref().ok_or_else(|| {
+                DomainError::InvalidRequest("missing required parameter 'device_code'".to_string())
+            })?;
+            core.oidc
+                .device_code_grant(&client, device_code, meta)
                 .await?
         }
         other => {
@@ -400,4 +410,154 @@ fn resolve_client_credentials(
         (Some((basic_id, basic_secret)), None, _) => Ok((Some(basic_id), Some(basic_secret))),
         (None, id, secret) => Ok((id.map(str::to_string), secret.map(str::to_string))),
     }
+}
+
+// =========================================================================
+// RFC 8628 Device Authorization Endpoint & User Approval
+// =========================================================================
+
+#[derive(Debug, Deserialize)]
+pub struct DeviceAuthForm {
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+    pub client_assertion_type: Option<String>,
+    pub client_assertion: Option<String>,
+    pub scope: Option<String>,
+}
+
+pub async fn device_authorization(
+    State(core): State<CoreServices>,
+    headers: HeaderMap,
+    Form(form): Form<DeviceAuthForm>,
+) -> Result<Response, OAuthError> {
+    let meta = extract_request_meta(&headers);
+    core.rate_limiter
+        .check_ip(meta.ip_address.as_deref(), "/oauth2/device_authorization")?;
+
+    let (client_id, client_secret) =
+        resolve_client_credentials(&headers, form.client_id.as_deref(), form.client_secret.as_deref())?;
+    let client = core
+        .oidc
+        .authenticate_client_full(
+            client_id.as_deref(),
+            client_secret.as_deref(),
+            form.client_assertion_type.as_deref(),
+            form.client_assertion.as_deref(),
+        )
+        .await?;
+
+    let payload = core
+        .oidc
+        .start_device_authorization(&client, form.scope.as_deref(), meta)
+        .await?;
+
+    let mut resp = Json(payload).into_response();
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(resp)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeviceDecisionRequest {
+    pub user_code: String,
+    pub approve: bool,
+}
+
+pub async fn device_decision(
+    State(core): State<CoreServices>,
+    headers: HeaderMap,
+    Json(req): Json<DeviceDecisionRequest>,
+) -> Result<Json<serde_json::Value>, OAuthError> {
+    let raw_session = extract_session_cookie(&headers)
+        .ok_or_else(|| DomainError::Unauthorized("sign in required before approving a device".to_string()))?;
+    let session = core.auth.get_active_session(&raw_session).await?;
+
+    let csrf = extract_csrf_header(&headers)
+        .ok_or_else(|| DomainError::AccessDenied("missing CSRF token".to_string()))?;
+    if !constant_time_eq(csrf.as_bytes(), session.csrf_token.as_bytes()) {
+        return Err(OAuthError(DomainError::AccessDenied(
+            "invalid CSRF token".to_string(),
+        )));
+    }
+
+    core.oidc
+        .decide_device_authorization(
+            &req.user_code,
+            session.user_id,
+            session.org_id,
+            req.approve,
+            extract_request_meta(&headers),
+        )
+        .await?;
+
+    Ok(Json(json!({
+        "status": if req.approve { "approved" } else { "denied" }
+    })))
+}
+
+// =========================================================================
+// OIDC RP-Initiated Logout (GET/POST /oauth2/logout) + Back-Channel Fan-out
+// =========================================================================
+
+#[derive(Debug, Deserialize)]
+pub struct OidcLogoutParams {
+    pub id_token_hint: Option<String>,
+    pub client_id: Option<String>,
+    pub post_logout_redirect_uri: Option<String>,
+    pub state: Option<String>,
+}
+
+async fn handle_oidc_logout(
+    core: CoreServices,
+    headers: HeaderMap,
+    params: OidcLogoutParams,
+) -> Result<Response, OAuthError> {
+    let raw_session = extract_session_cookie(&headers);
+    let (redirect_uri, backchannel_notified) = core
+        .oidc
+        .rp_initiated_logout(
+            raw_session.as_deref(),
+            params.id_token_hint.as_deref(),
+            params.client_id.as_deref(),
+            params.post_logout_redirect_uri.as_deref(),
+            params.state.as_deref(),
+            extract_request_meta(&headers),
+        )
+        .await?;
+
+    let cleared = clear_session_cookie(core.config.secure_cookies());
+    let mut resp = if let Some(target) = redirect_uri {
+        Redirect::to(&target).into_response()
+    } else {
+        Json(json!({
+            "status": "logged_out",
+            "backchannel_notified": backchannel_notified,
+        }))
+        .into_response()
+    };
+
+    resp.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&cleared)
+            .map_err(|e| DomainError::Internal(format!("invalid cookie header: {e}")))?,
+    );
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(resp)
+}
+
+pub async fn oidc_logout_get(
+    State(core): State<CoreServices>,
+    headers: HeaderMap,
+    Query(params): Query<OidcLogoutParams>,
+) -> Result<Response, OAuthError> {
+    handle_oidc_logout(core, headers, params).await
+}
+
+pub async fn oidc_logout_post(
+    State(core): State<CoreServices>,
+    headers: HeaderMap,
+    Form(params): Form<OidcLogoutParams>,
+) -> Result<Response, OAuthError> {
+    handle_oidc_logout(core, headers, params).await
 }

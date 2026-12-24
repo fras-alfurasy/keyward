@@ -9,6 +9,8 @@ pub mod notifier;
 pub mod oidc;
 pub mod passkey;
 pub mod rate_limit;
+pub mod scim;
+pub mod sso;
 pub mod telemetry;
 pub mod totp;
 pub mod wasm;
@@ -24,6 +26,8 @@ use crate::core::notifier::NotifierService;
 use crate::core::oidc::OidcService;
 use crate::core::passkey::PasskeyService;
 use crate::core::rate_limit::RateLimiter;
+use crate::core::scim::ScimService;
+use crate::core::sso::SsoService;
 use crate::core::telemetry::KeywardMetrics;
 use crate::core::totp::TotpService;
 use crate::core::wasm::WasmRunner;
@@ -48,6 +52,8 @@ pub struct CoreServices {
     pub flows: FlowService,
     pub notifier: NotifierService,
     pub lifecycle: LifecycleService,
+    pub sso: SsoService,
+    pub scim: ScimService,
 }
 
 impl CoreServices {
@@ -102,6 +108,15 @@ impl CoreServices {
             audit.clone(),
         );
 
+        let sso = SsoService::new(
+            config.clone(),
+            storage.clone(),
+            auth.clone(),
+            notifier.clone(),
+            audit.clone(),
+        );
+        let scim = ScimService::new(storage.clone(), audit.clone());
+
         Ok(Self {
             config,
             storage,
@@ -118,6 +133,8 @@ impl CoreServices {
             flows,
             notifier,
             lifecycle,
+            sso,
+            scim,
         })
     }
 }

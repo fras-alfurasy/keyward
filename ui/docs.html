@@ -71,6 +71,7 @@
       <a class="docs-nav-link" href="/docs/oauth-endpoints" data-page="oauth-endpoints" data-group="OAuth 2.1 & OIDC">Protocol Endpoints</a>
       <a class="docs-nav-link" href="/docs/pkce-flow" data-page="pkce-flow" data-group="OAuth 2.1 & OIDC">Auth Code + PKCE S256</a>
       <a class="docs-nav-link" href="/docs/refresh-reuse" data-page="refresh-reuse" data-group="OAuth 2.1 & OIDC">Refresh Rotation &amp; Reuse</a>
+      <a class="docs-nav-link" href="/docs/sso-scim-device" data-page="sso-scim-device" data-group="OAuth 2.1 & OIDC">SSO, Device Flow, SCIM &amp; Logout</a>
 
       <div class="docs-group-title">Auth &amp; MFA</div>
       <a class="docs-nav-link" href="/docs/headless-flows" data-page="headless-flows" data-group="Auth & MFA">Headless Flow State Machine</a>
@@ -918,6 +919,76 @@ keyward config diff --file config/seed-identity.yaml --json</pre>
             <li><span class="endpoint-badge ep-post">POST</span><code>/api/v1/keys/rotate</code> — Rotate active signing key while keeping retired keys in JWKS</li>
             <li><span class="endpoint-badge ep-get">GET</span><code>/api/v1/orgs/{org_id}/audit-logs?event_type=&amp;actor_id=&amp;since=&amp;until=&amp;limit=50&amp;offset=0</code> — Strictly read-only paginated audit trail</li>
           </ul>
+        </section>
+
+        <!-- ==================== PAGE: SSO, DEVICE FLOW, SCIM 2.0 & LOGOUT ==================== -->
+        <section id="sso-scim-device" class="docs-section" data-title="SSO, Device Flow, SCIM & Logout" data-group="OAuth 2.1 & OIDC">
+          <h1>External SSO Brokering, Device Flow, SCIM 2.0 &amp; OIDC Logout</h1>
+          <p class="docs-lead">
+            Enterprise identity brokering (Google, GitHub, Microsoft Entra ID, Okta, Generic OIDC), RFC 8628 CLI/TV
+            Device Authorization Grant, SCIM 2.0 user/group provisioning, and OIDC RP-Initiated + Back-Channel Logout.
+          </p>
+
+          <h2>1. External OIDC &amp; Social SSO Brokering</h2>
+          <p>
+            Configure external providers per organization in <strong>Admin Console &rarr; SSO &amp; SCIM 2.0</strong>
+            or via <code>POST /api/v1/orgs/{org_id}/identity-providers</code>. Built-in endpoint presets exist for
+            <code>google</code>, <code>github</code>, and <code>microsoft</code>.
+          </p>
+          <ul class="endpoint-list">
+            <li><span class="endpoint-badge ep-get">GET</span><code>/auth/sso/providers?org_slug=acme</code> — Public list of enabled SSO providers rendered automatically on <code>/login</code></li>
+            <li><span class="endpoint-badge ep-get">GET</span><code>/auth/sso/{provider_slug}/start?org_slug=acme</code> — Redirects to upstream provider with cryptographic <code>state</code>, <code>nonce</code>, and PKCE <code>S256</code></li>
+            <li><span class="endpoint-badge ep-get">GET</span><code>/auth/sso/{provider_slug}/callback</code> — Consumes state atomically, exchanges code, applies JIT / verified-email linking, and issues session cookie</li>
+          </ul>
+          <div class="callout amber">
+            <strong>Takeover Protection:</strong> <code>auto_link_verified_email</code> defaults to <code>false</code>.
+            Even when enabled, Keyward strictly refuses to link an existing local account unless the upstream provider
+            explicitly asserts <code>email_verified: true</code>.
+          </div>
+
+          <h2>2. OAuth 2.0 Device Authorization Grant (RFC 8628)</h2>
+          <p>
+            Ideal for CLI tools, headless IoT devices, and smart TVs without a local browser. Enable
+            <code>urn:ietf:params:oauth:grant-type:device_code</code> on your OAuth client, then:
+          </p>
+          <div class="code-group">
+            <div class="code-tabs">
+              <button class="code-tab active" type="button" data-code-tab="dev-start">1. Request Code</button>
+              <button class="code-tab" type="button" data-code-tab="dev-poll">2. Poll /oauth2/token</button>
+            </div>
+            <div class="code-pane active" data-code-pane="dev-start">
+<pre><code>curl -X POST http://localhost:8080/oauth2/device_authorization \
+  -d "client_id=acme-cli" \
+  -d "scope=openid profile email offline_access"
+# User opens http://localhost:8080/device and approves the 8-char user_code (e.g. BCDF-GHJK)</code></pre>
+            </div>
+            <div class="code-pane" data-code-pane="dev-poll">
+<pre><code>curl -X POST http://localhost:8080/oauth2/token \
+  -d "grant_type=urn:ietf:params:oauth:grant-type:device_code" \
+  -d "client_id=acme-cli" \
+  -d "device_code=$DEVICE_CODE"
+# Returns authorization_pending until approved, then access_token + id_token + refresh_token</code></pre>
+            </div>
+          </div>
+
+          <h2>3. SCIM 2.0 Directory Provisioning (RFC 7643 / 7644)</h2>
+          <p>
+            Issue an org-scoped <code>kw_scim_...</code> bearer token via <code>POST /api/v1/orgs/{org_id}/scim-tokens</code>
+            and point Okta, Microsoft Entra ID, or JumpCloud at <code>{issuer}/scim/v2</code>:
+          </p>
+          <ul class="endpoint-list">
+            <li><span class="endpoint-badge ep-get">GET</span><span class="endpoint-badge ep-post">POST</span><code>/scim/v2/Users</code> — List/filter (<code>?filter=userName eq "alice"</code>) &amp; provision users</li>
+            <li><span class="endpoint-badge ep-get">GET</span><span class="endpoint-badge ep-post">PATCH</span><span class="endpoint-badge ep-del">DELETE</span><code>/scim/v2/Users/{id}</code> — Update profile or deprovision (<code>active: false</code> revokes all active sessions!)</li>
+            <li><span class="endpoint-badge ep-get">GET</span><span class="endpoint-badge ep-post">POST</span><code>/scim/v2/Groups</code> &amp; <code>/scim/v2/Groups/{id}</code> — Sync teams and group memberships</li>
+          </ul>
+
+          <h2>4. OIDC RP-Initiated &amp; Back-Channel Logout</h2>
+          <p>
+            <code>GET/POST /oauth2/logout</code> revokes the active session, validates
+            <code>post_logout_redirect_uri</code> against the client's registered list (preventing open redirects),
+            and fans out signed RFC 8417 <code>logout_token</code> JWTs to every organization client with a
+            <code>backchannel_logout_uri</code>.
+          </p>
         </section>
 
         <!-- ==================== PAGE: SELF-SERVICE, OUTBOX & WEBHOOKS ==================== -->

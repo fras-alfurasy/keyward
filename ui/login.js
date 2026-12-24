@@ -198,8 +198,33 @@
         body: JSON.stringify(payload),
       });
       renderFlow(view);
+      loadSsoProviders(resolvedSlug);
     } catch (err) {
       showAlert(err.message);
+    }
+  }
+
+  async function loadSsoProviders(orgSlug) {
+    const box = document.getElementById("sso-providers-box");
+    if (!box) return;
+    try {
+      const providers = await apiJson(`/auth/sso/providers?org_slug=${encodeURIComponent(orgSlug)}`, {
+        method: "GET",
+      });
+      if (Array.isArray(providers) && providers.length) {
+        box.innerHTML = providers
+          .map(
+            (p) =>
+              `<a class="secondary full" style="display:block;text-align:center;text-decoration:none;padding:10px;border-radius:8px;border:1px solid var(--border);color:inherit;font-size:13.5px;font-weight:600;" href="/auth/sso/${encodeURIComponent(p.slug)}/start?org_slug=${encodeURIComponent(orgSlug)}">Continue with ${p.name.replace(/</g, "&lt;")}</a>`
+          )
+          .join("");
+        box.classList.remove("hidden");
+      } else {
+        box.innerHTML = "";
+        box.classList.add("hidden");
+      }
+    } catch {
+      box.classList.add("hidden");
     }
   }
 
@@ -635,6 +660,12 @@
     if (initialOrg) applyOrgDiscovery(initialOrg);
     document.getElementById("invite-token").value = inviteToken;
     showStep("invite");
+  } else if (qs.get("sso") === "ok") {
+    showAlert("Signed in via External SSO! Your session cookie is active.", "success");
+    if (initialOrg) applyOrgDiscovery(initialOrg);
+    showStep("complete");
+    refreshTotpStatus();
+    refreshActiveSessions();
   } else if (initialOrg) {
     document.getElementById("org-slug").value = initialOrg;
     startFlow(initialOrg);

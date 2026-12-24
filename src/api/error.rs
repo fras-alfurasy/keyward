@@ -40,6 +40,11 @@ impl IntoResponse for OAuthError {
             }
             DomainError::InvalidScope(d) => (StatusCode::BAD_REQUEST, "invalid_scope", d),
             DomainError::AccessDenied(d) => (StatusCode::FORBIDDEN, "access_denied", d),
+            DomainError::AuthorizationPending(d) => {
+                (StatusCode::BAD_REQUEST, "authorization_pending", d)
+            }
+            DomainError::SlowDown(d) => (StatusCode::BAD_REQUEST, "slow_down", d),
+            DomainError::ExpiredToken(d) => (StatusCode::BAD_REQUEST, "expired_token", d),
             DomainError::Unauthorized(d) => (StatusCode::UNAUTHORIZED, "invalid_token", d),
             DomainError::NotFound(d) => (StatusCode::NOT_FOUND, "not_found", d),
             DomainError::Conflict(d) => (StatusCode::CONFLICT, "conflict", d),
@@ -125,7 +130,10 @@ impl IntoResponse for ApiError {
             DomainError::InvalidGrant(d)
             | DomainError::UnsupportedGrantType(d)
             | DomainError::UnsupportedResponseType(d)
-            | DomainError::InvalidScope(d) => (StatusCode::BAD_REQUEST, "bad_request", d),
+            | DomainError::InvalidScope(d)
+            | DomainError::AuthorizationPending(d)
+            | DomainError::SlowDown(d)
+            | DomainError::ExpiredToken(d) => (StatusCode::BAD_REQUEST, "bad_request", d),
             DomainError::Storage(d) | DomainError::Crypto(d) | DomainError::Internal(d) => {
                 tracing::error!(error = %d, "internal server error during API request");
                 (

@@ -23,6 +23,10 @@ pub async fn admin_page() -> Response {
     serve_embedded_file("admin.html")
 }
 
+pub async fn device_page() -> Response {
+    serve_embedded_file("device.html")
+}
+
 pub async fn static_asset(Path(path): Path<String>) -> Response {
     let clean = path.trim_start_matches('/');
     if clean.contains("..") {

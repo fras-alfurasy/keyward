@@ -112,6 +112,10 @@ pub struct ClientSpec {
     pub grant_types: Vec<String>,
     #[serde(default)]
     pub public_key_pem: Option<String>,
+    #[serde(default)]
+    pub post_logout_redirect_uris: Vec<String>,
+    #[serde(default)]
+    pub backchannel_logout_uri: Option<String>,
 }
 
 fn default_scopes() -> Vec<String> {

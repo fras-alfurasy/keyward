@@ -2,6 +2,7 @@ pub mod admin;
 pub mod auth;
 pub mod enterprise;
 pub mod error;
+pub mod federation;
 pub mod flows;
 pub mod health;
 pub mod lifecycle;
@@ -23,6 +24,7 @@ pub fn build_router(core: CoreServices) -> Router {
         .route("/docs", get(ui::docs_page))
         .route("/docs/{*slug}", get(ui::docs_page))
         .route("/login", get(ui::login_page))
+        .route("/device", get(ui::device_page))
         .route("/admin", get(ui::admin_page))
         .route("/assets/{*path}", get(ui::static_asset))
         // Health & Readiness probes
@@ -40,6 +42,47 @@ pub fn build_router(core: CoreServices) -> Router {
         .route("/oauth2/revoke", post(oauth::revoke))
         .route("/oauth2/introspect", post(oauth::introspect))
         .route("/oauth2/userinfo", get(oauth::userinfo))
+        .route(
+            "/oauth2/device_authorization",
+            post(oauth::device_authorization),
+        )
+        .route("/oauth2/device/decision", post(oauth::device_decision))
+        .route(
+            "/oauth2/logout",
+            get(oauth::oidc_logout_get).post(oauth::oidc_logout_post),
+        )
+        // Phase 7: External SSO Brokering (Google, GitHub, Microsoft, Okta, Generic OIDC)
+        .route("/auth/sso/providers", get(federation::list_public_providers))
+        .route(
+            "/auth/sso/{provider_slug}/start",
+            get(federation::sso_start),
+        )
+        .route(
+            "/auth/sso/{provider_slug}/callback",
+            get(federation::sso_callback),
+        )
+        // Phase 7: SCIM 2.0 Directory Provisioning (RFC 7643 / 7644)
+        .route(
+            "/scim/v2/Users",
+            get(federation::scim_list_users).post(federation::scim_create_user),
+        )
+        .route(
+            "/scim/v2/Users/{user_id}",
+            get(federation::scim_get_user)
+                .put(federation::scim_replace_user)
+                .patch(federation::scim_patch_user)
+                .delete(federation::scim_delete_user),
+        )
+        .route(
+            "/scim/v2/Groups",
+            get(federation::scim_list_groups).post(federation::scim_create_group),
+        )
+        .route(
+            "/scim/v2/Groups/{group_id}",
+            get(federation::scim_get_group)
+                .patch(federation::scim_patch_group)
+                .delete(federation::scim_delete_group),
+        )
         // Session authentication, Self-Service Lifecycle, Passkeys, TOTP MFA, Discovery, Sessions & PATs
         .route("/auth/discover", get(enterprise::discover_org))
         .route("/auth/register", post(lifecycle::register))
@@ -213,6 +256,23 @@ pub fn build_router(core: CoreServices) -> Router {
         .route(
             "/api/v1/webhooks/{webhook_id}/test",
             post(lifecycle::test_webhook),
+        )
+        // Phase 7: Admin External IdPs & SCIM 2.0 Bearer Tokens
+        .route(
+            "/api/v1/orgs/{org_id}/identity-providers",
+            post(federation::create_idp).get(federation::list_idps),
+        )
+        .route(
+            "/api/v1/identity-providers/{idp_id}",
+            delete(federation::delete_idp),
+        )
+        .route(
+            "/api/v1/orgs/{org_id}/scim-tokens",
+            post(federation::create_scim_token).get(federation::list_scim_tokens),
+        )
+        .route(
+            "/api/v1/scim-tokens/{token_id}",
+            delete(federation::revoke_scim_token),
         )
         // Headless-First Auth Flow State Machine API
         .route("/api/v1/flows/start", post(flows::start_flow))
