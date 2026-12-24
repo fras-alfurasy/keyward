@@ -3,10 +3,11 @@ use crate::core::audit::AuditService;
 use crate::core::crypto::{generate_random_token, hash_secret, verify_secret};
 use crate::domain::audit::AuditLogEntry;
 use crate::domain::error::DomainError;
-use crate::domain::ids::{OAuthClientRecordId, OrgId, ProjectId, RoleId};
+use crate::domain::ids::{GroupId, OAuthClientRecordId, OrgId, PermissionId, ProjectId, RoleId};
 use crate::domain::oauth::{ClientType, OAuthClient};
 use crate::domain::org::{Organization, Project};
-use crate::domain::rbac::Role;
+use crate::domain::policy::OrgPolicy;
+use crate::domain::rbac::{Group, Permission, Role, RolePermission};
 use crate::storage::Storage;
 use chrono::Utc;
 use serde::Serialize;
@@ -141,6 +142,34 @@ impl GitOpsService {
                 }
             }
 
+            for group_spec in &org_spec.groups {
+                let gname = group_spec.name.trim();
+                let gkey = format!("{org_slug}/group/{gname}");
+                let existing_group = match &existing_org {
+                    Some(org) => self.storage.groups.get_by_name(org.id, gname).await?,
+                    None => None,
+                };
+                if existing_group.is_none() {
+                    changes.push(DiffChange {
+                        action: DiffAction::Create,
+                        resource_type: "group".to_string(),
+                        resource_key: gkey,
+                        details: vec![format!("description = {:?}", group_spec.description)],
+                    });
+                } else {
+                    unchanged += 1;
+                }
+            }
+
+            if org_spec.policy.is_some() {
+                changes.push(DiffChange {
+                    action: DiffAction::Update,
+                    resource_type: "org_policy".to_string(),
+                    resource_key: format!("{org_slug}/policy"),
+                    details: vec!["sync organization security & branding policy".to_string()],
+                });
+            }
+
             for proj_spec in &org_spec.projects {
                 let proj_slug = proj_spec.slug.trim().to_ascii_lowercase();
                 let proj_name = proj_spec.name.trim();
@@ -171,6 +200,25 @@ impl GitOpsService {
                         } else {
                             unchanged += 1;
                         }
+                    }
+                }
+
+                for perm_spec in &proj_spec.permissions {
+                    let pname = perm_spec.name.trim();
+                    let pkey = format!("{proj_key}/perm/{pname}");
+                    let existing_perm = match &existing_proj {
+                        Some(proj) => self.storage.permissions.get_by_name(proj.id, pname).await?,
+                        None => None,
+                    };
+                    if existing_perm.is_none() {
+                        changes.push(DiffChange {
+                            action: DiffAction::Create,
+                            resource_type: "permission".to_string(),
+                            resource_key: pkey,
+                            details: vec![format!("description = {:?}", perm_spec.description)],
+                        });
+                    } else {
+                        unchanged += 1;
                     }
                 }
 
@@ -391,6 +439,36 @@ impl GitOpsService {
                     }
                 };
 
+                for perm_spec in &proj_spec.permissions {
+                    let pname = perm_spec.name.trim();
+                    let pkey = format!("{proj_key}/perm/{pname}");
+                    if self
+                        .storage
+                        .permissions
+                        .get_by_name(proj.id, pname)
+                        .await?
+                        .is_none()
+                    {
+                        let perm = Permission {
+                            id: PermissionId::new(),
+                            org_id: org.id,
+                            project_id: proj.id,
+                            name: pname.to_string(),
+                            description: perm_spec.description.clone(),
+                            created_at: Utc::now(),
+                        };
+                        self.storage.permissions.create(&perm).await?;
+                        org_changes.push(DiffChange {
+                            action: DiffAction::Create,
+                            resource_type: "permission".to_string(),
+                            resource_key: pkey,
+                            details: vec![format!("description = {:?}", perm.description)],
+                        });
+                    } else {
+                        unchanged += 1;
+                    }
+                }
+
                 for role_spec in &proj_spec.roles {
                     let role_name = role_spec.name.trim().to_string();
                     let role_key = format!("{proj_key}/{role_name}");
@@ -401,7 +479,7 @@ impl GitOpsService {
                                 id: RoleId::new(),
                                 org_id: org.id,
                                 project_id: proj.id,
-                                name: role_name,
+                                name: role_name.clone(),
                                 description: role_spec.description.clone(),
                                 created_at: Utc::now(),
                             };
@@ -433,6 +511,42 @@ impl GitOpsService {
                                 });
                             } else {
                                 unchanged += 1;
+                            }
+                        }
+                    }
+
+                    if !role_spec.permissions.is_empty() {
+                        if let Some(role) = self.storage.roles.get_by_name(proj.id, &role_name).await? {
+                            for perm_name in &role_spec.permissions {
+                                let pname = perm_name.trim();
+                                let perm = match self
+                                    .storage
+                                    .permissions
+                                    .get_by_name(proj.id, pname)
+                                    .await?
+                                {
+                                    Some(existing) => existing,
+                                    None => {
+                                        let created = Permission {
+                                            id: PermissionId::new(),
+                                            org_id: org.id,
+                                            project_id: proj.id,
+                                            name: pname.to_string(),
+                                            description: None,
+                                            created_at: Utc::now(),
+                                        };
+                                        self.storage.permissions.create(&created).await?;
+                                        created
+                                    }
+                                };
+                                self.storage
+                                    .permissions
+                                    .attach_to_role(&RolePermission {
+                                        role_id: role.id,
+                                        permission_id: perm.id,
+                                        assigned_at: Utc::now(),
+                                    })
+                                    .await?;
                             }
                         }
                     }
@@ -468,6 +582,7 @@ impl GitOpsService {
                                 redirect_uris: client_spec.redirect_uris.clone(),
                                 allowed_scopes: client_spec.allowed_scopes.clone(),
                                 grant_types: client_spec.grant_types.clone(),
+                                public_key_pem: client_spec.public_key_pem.clone(),
                                 created_at: now,
                                 updated_at: now,
                             };
@@ -545,6 +660,80 @@ impl GitOpsService {
                         }
                     }
                 }
+            }
+
+            for group_spec in &org_spec.groups {
+                let gname = group_spec.name.trim();
+                if self.storage.groups.get_by_name(org.id, gname).await?.is_none() {
+                    let now = Utc::now();
+                    let group = Group {
+                        id: GroupId::new(),
+                        org_id: org.id,
+                        name: gname.to_string(),
+                        description: group_spec.description.clone(),
+                        created_at: now,
+                        updated_at: now,
+                    };
+                    self.storage.groups.create(&group).await?;
+                    org_changes.push(DiffChange {
+                        action: DiffAction::Create,
+                        resource_type: "group".to_string(),
+                        resource_key: format!("{org_slug}/group/{gname}"),
+                        details: vec![format!("description = {:?}", group.description)],
+                    });
+                } else {
+                    unchanged += 1;
+                }
+            }
+
+            if let Some(ps) = &org_spec.policy {
+                let mut policy = self
+                    .storage
+                    .org_policies
+                    .get_by_org(org.id)
+                    .await?
+                    .unwrap_or_else(|| OrgPolicy::default_for_org(org.id));
+                if let Some(v) = ps.min_password_length {
+                    policy.min_password_length = v.clamp(8, 128);
+                }
+                if let Some(v) = ps.require_uppercase {
+                    policy.require_uppercase = v;
+                }
+                if let Some(v) = ps.require_lowercase {
+                    policy.require_lowercase = v;
+                }
+                if let Some(v) = ps.require_number {
+                    policy.require_number = v;
+                }
+                if let Some(v) = ps.require_symbol {
+                    policy.require_symbol = v;
+                }
+                if let Some(v) = ps.lockout_max_attempts {
+                    policy.lockout_max_attempts = v.clamp(0, 100);
+                }
+                if let Some(v) = ps.lockout_duration_secs {
+                    policy.lockout_duration_secs = v.clamp(30, 86_400);
+                }
+                if let Some(v) = ps.require_mfa {
+                    policy.require_mfa = v;
+                }
+                if ps.brand_title.is_some() {
+                    policy.brand_title = ps.brand_title.clone();
+                }
+                if ps.brand_logo_url.is_some() {
+                    policy.brand_logo_url = ps.brand_logo_url.clone();
+                }
+                if ps.brand_primary_color.is_some() {
+                    policy.brand_primary_color = ps.brand_primary_color.clone();
+                }
+                policy.updated_at = Utc::now();
+                self.storage.org_policies.upsert(&policy).await?;
+                org_changes.push(DiffChange {
+                    action: DiffAction::Update,
+                    resource_type: "org_policy".to_string(),
+                    resource_key: format!("{org_slug}/policy"),
+                    details: vec!["applied security & branding policy".to_string()],
+                });
             }
 
             if !org_changes.is_empty() {

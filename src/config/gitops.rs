@@ -21,7 +21,44 @@ pub struct OrgSpec {
     pub slug: String,
     pub name: String,
     #[serde(default)]
+    pub policy: Option<OrgPolicySpec>,
+    #[serde(default)]
+    pub groups: Vec<GroupSpec>,
+    #[serde(default)]
     pub projects: Vec<ProjectSpec>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct OrgPolicySpec {
+    #[serde(default)]
+    pub min_password_length: Option<i32>,
+    #[serde(default)]
+    pub require_uppercase: Option<bool>,
+    #[serde(default)]
+    pub require_lowercase: Option<bool>,
+    #[serde(default)]
+    pub require_number: Option<bool>,
+    #[serde(default)]
+    pub require_symbol: Option<bool>,
+    #[serde(default)]
+    pub lockout_max_attempts: Option<i32>,
+    #[serde(default)]
+    pub lockout_duration_secs: Option<i32>,
+    #[serde(default)]
+    pub require_mfa: Option<bool>,
+    #[serde(default)]
+    pub brand_title: Option<String>,
+    #[serde(default)]
+    pub brand_logo_url: Option<String>,
+    #[serde(default)]
+    pub brand_primary_color: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupSpec {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -29,9 +66,18 @@ pub struct ProjectSpec {
     pub slug: String,
     pub name: String,
     #[serde(default)]
+    pub permissions: Vec<PermissionSpec>,
+    #[serde(default)]
     pub roles: Vec<RoleSpec>,
     #[serde(default)]
     pub clients: Vec<ClientSpec>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PermissionSpec {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,6 +85,8 @@ pub struct RoleSpec {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub permissions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -58,6 +106,8 @@ pub struct ClientSpec {
     pub allowed_scopes: Vec<String>,
     #[serde(default = "default_grants")]
     pub grant_types: Vec<String>,
+    #[serde(default)]
+    pub public_key_pem: Option<String>,
 }
 
 fn default_scopes() -> Vec<String> {

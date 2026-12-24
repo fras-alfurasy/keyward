@@ -29,6 +29,8 @@ use sqlx::{FromRow, PgPool, Postgres, QueryBuilder};
 use std::str::FromStr;
 use uuid::Uuid;
 
+mod phase5;
+
 static POSTGRES_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations/postgres");
 
 #[derive(Clone)]
@@ -265,6 +267,8 @@ struct UserRow {
     display_name: Option<String>,
     email_verified: bool,
     active: bool,
+    failed_login_attempts: i32,
+    locked_until: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -279,6 +283,8 @@ impl From<UserRow> for User {
             display_name: r.display_name,
             email_verified: r.email_verified,
             active: r.active,
+            failed_login_attempts: r.failed_login_attempts,
+            locked_until: r.locked_until,
             created_at: r.created_at,
             updated_at: r.updated_at,
         }
@@ -350,7 +356,7 @@ impl UserRepository for PostgresStorage {
 
     async fn get_by_id(&self, id: UserId) -> Result<Option<User>, DomainError> {
         let row = sqlx::query_as::<_, UserRow>(
-            "SELECT id, org_id, email, username, display_name, email_verified, active, created_at, updated_at
+            "SELECT id, org_id, email, username, display_name, email_verified, active, failed_login_attempts, locked_until, created_at, updated_at
              FROM users WHERE id = $1",
         )
         .bind(id.as_uuid())
@@ -366,7 +372,7 @@ impl UserRepository for PostgresStorage {
         email: &str,
     ) -> Result<Option<User>, DomainError> {
         let row = sqlx::query_as::<_, UserRow>(
-            "SELECT id, org_id, email, username, display_name, email_verified, active, created_at, updated_at
+            "SELECT id, org_id, email, username, display_name, email_verified, active, failed_login_attempts, locked_until, created_at, updated_at
              FROM users WHERE org_id = $1 AND email = $2",
         )
         .bind(org_id.as_uuid())
@@ -383,7 +389,7 @@ impl UserRepository for PostgresStorage {
         username: &str,
     ) -> Result<Option<User>, DomainError> {
         let row = sqlx::query_as::<_, UserRow>(
-            "SELECT id, org_id, email, username, display_name, email_verified, active, created_at, updated_at
+            "SELECT id, org_id, email, username, display_name, email_verified, active, failed_login_attempts, locked_until, created_at, updated_at
              FROM users WHERE org_id = $1 AND username = $2",
         )
         .bind(org_id.as_uuid())
@@ -396,7 +402,7 @@ impl UserRepository for PostgresStorage {
 
     async fn list_by_org(&self, org_id: OrgId) -> Result<Vec<User>, DomainError> {
         let rows = sqlx::query_as::<_, UserRow>(
-            "SELECT id, org_id, email, username, display_name, email_verified, active, created_at, updated_at
+            "SELECT id, org_id, email, username, display_name, email_verified, active, failed_login_attempts, locked_until, created_at, updated_at
              FROM users WHERE org_id = $1 ORDER BY created_at DESC",
         )
         .bind(org_id.as_uuid())
@@ -456,6 +462,25 @@ impl UserRepository for PostgresStorage {
         .bind(&credential.password_hash)
         .bind(credential.created_at)
         .bind(credential.updated_at)
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
+    async fn set_lockout_state(
+        &self,
+        user_id: UserId,
+        failed_attempts: i32,
+        locked_until: Option<DateTime<Utc>>,
+    ) -> Result<(), DomainError> {
+        sqlx::query(
+            "UPDATE users SET failed_login_attempts = $1, locked_until = $2, updated_at = $3 WHERE id = $4",
+        )
+        .bind(failed_attempts)
+        .bind(locked_until)
+        .bind(Utc::now())
+        .bind(user_id.as_uuid())
         .execute(&self.pool)
         .await
         .map_err(map_sqlx_error)?;
@@ -638,6 +663,7 @@ struct ClientRow {
     redirect_uris: sqlx::types::Json<Vec<String>>,
     allowed_scopes: sqlx::types::Json<Vec<String>>,
     grant_types: sqlx::types::Json<Vec<String>>,
+    public_key_pem: Option<String>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -657,6 +683,7 @@ impl TryFrom<ClientRow> for OAuthClient {
             redirect_uris: r.redirect_uris.0,
             allowed_scopes: r.allowed_scopes.0,
             grant_types: r.grant_types.0,
+            public_key_pem: r.public_key_pem,
             created_at: r.created_at,
             updated_at: r.updated_at,
         })
@@ -668,8 +695,8 @@ impl ClientRepository for PostgresStorage {
     async fn create(&self, client: &OAuthClient) -> Result<(), DomainError> {
         sqlx::query(
             "INSERT INTO oauth_clients
-             (id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, created_at, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+             (id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, created_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
         )
         .bind(client.id.as_uuid())
         .bind(client.org_id.as_uuid())
@@ -681,6 +708,7 @@ impl ClientRepository for PostgresStorage {
         .bind(sqlx::types::Json(&client.redirect_uris))
         .bind(sqlx::types::Json(&client.allowed_scopes))
         .bind(sqlx::types::Json(&client.grant_types))
+        .bind(&client.public_key_pem)
         .bind(client.created_at)
         .bind(client.updated_at)
         .execute(&self.pool)
@@ -691,7 +719,7 @@ impl ClientRepository for PostgresStorage {
 
     async fn get_by_id(&self, id: OAuthClientRecordId) -> Result<Option<OAuthClient>, DomainError> {
         let row = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, created_at, updated_at
              FROM oauth_clients WHERE id = $1",
         )
         .bind(id.as_uuid())
@@ -703,7 +731,7 @@ impl ClientRepository for PostgresStorage {
 
     async fn get_by_client_id(&self, client_id: &str) -> Result<Option<OAuthClient>, DomainError> {
         let row = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, created_at, updated_at
              FROM oauth_clients WHERE client_id = $1",
         )
         .bind(client_id)
@@ -715,7 +743,7 @@ impl ClientRepository for PostgresStorage {
 
     async fn list_by_project(&self, project_id: ProjectId) -> Result<Vec<OAuthClient>, DomainError> {
         let rows = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, created_at, updated_at
              FROM oauth_clients WHERE project_id = $1 ORDER BY created_at DESC",
         )
         .bind(project_id.as_uuid())
@@ -728,14 +756,15 @@ impl ClientRepository for PostgresStorage {
     async fn update(&self, client: &OAuthClient) -> Result<(), DomainError> {
         let res = sqlx::query(
             "UPDATE oauth_clients
-             SET name = $1, client_secret_hash = $2, redirect_uris = $3, allowed_scopes = $4, grant_types = $5, updated_at = $6
-             WHERE id = $7",
+             SET name = $1, client_secret_hash = $2, redirect_uris = $3, allowed_scopes = $4, grant_types = $5, public_key_pem = $6, updated_at = $7
+             WHERE id = $8",
         )
         .bind(&client.name)
         .bind(&client.client_secret_hash)
         .bind(sqlx::types::Json(&client.redirect_uris))
         .bind(sqlx::types::Json(&client.allowed_scopes))
         .bind(sqlx::types::Json(&client.grant_types))
+        .bind(&client.public_key_pem)
         .bind(client.updated_at)
         .bind(client.id.as_uuid())
         .execute(&self.pool)
@@ -1057,6 +1086,18 @@ impl SessionRepository for PostgresStorage {
         Ok(())
     }
 
+    async fn get_by_id(&self, id: SessionId) -> Result<Option<Session>, DomainError> {
+        let row = sqlx::query_as::<_, SessionRow>(
+            "SELECT id, token_hash, user_id, org_id, csrf_token, ip_address, user_agent, expires_at, revoked_at, created_at
+             FROM sessions WHERE id = $1",
+        )
+        .bind(id.as_uuid())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(row.map(Into::into))
+    }
+
     async fn get_by_token_hash(&self, token_hash: &str) -> Result<Option<Session>, DomainError> {
         let row = sqlx::query_as::<_, SessionRow>(
             "SELECT id, token_hash, user_id, org_id, csrf_token, ip_address, user_agent, expires_at, revoked_at, created_at
@@ -1069,6 +1110,24 @@ impl SessionRepository for PostgresStorage {
         Ok(row.map(Into::into))
     }
 
+    async fn list_active_by_user(
+        &self,
+        user_id: UserId,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Session>, DomainError> {
+        let rows = sqlx::query_as::<_, SessionRow>(
+            "SELECT id, token_hash, user_id, org_id, csrf_token, ip_address, user_agent, expires_at, revoked_at, created_at
+             FROM sessions WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > $2
+             ORDER BY created_at DESC",
+        )
+        .bind(user_id.as_uuid())
+        .bind(now)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(rows.into_iter().map(Into::into).collect())
+    }
+
     async fn revoke(&self, id: SessionId, revoked_at: DateTime<Utc>) -> Result<bool, DomainError> {
         let res = sqlx::query(
             "UPDATE sessions SET revoked_at = $1 WHERE id = $2 AND revoked_at IS NULL",
@@ -1079,6 +1138,22 @@ impl SessionRepository for PostgresStorage {
         .await
         .map_err(map_sqlx_error)?;
         Ok(res.rows_affected() > 0)
+    }
+
+    async fn revoke_all_for_user(
+        &self,
+        user_id: UserId,
+        revoked_at: DateTime<Utc>,
+    ) -> Result<u64, DomainError> {
+        let res = sqlx::query(
+            "UPDATE sessions SET revoked_at = $1 WHERE user_id = $2 AND revoked_at IS NULL",
+        )
+        .bind(revoked_at)
+        .bind(user_id.as_uuid())
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(res.rows_affected())
     }
 }
 

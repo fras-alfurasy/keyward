@@ -11,19 +11,19 @@
   <div class="centered-wrap">
     <div class="card login-card" style="max-width: 520px;">
       <div class="brand">
-        <img src="/assets/logo.svg" alt="Keyward" style="width:30px;height:30px;display:block;" />
-        <span>Keyward</span>
+        <img id="brand-logo" src="/assets/logo.svg" alt="Keyward" style="width:30px;height:30px;display:block;border-radius:6px;" />
+        <span id="brand-title">Keyward</span>
       </div>
 
       <div id="alert" class="alert hidden"></div>
 
-      <!-- Step 0: Start Flow (org selection if not in URL) -->
+      <!-- Step 0: Start Flow (org slug or email domain auto-discovery) -->
       <section id="step-start">
         <h1>Sign in to your workspace</h1>
-        <p class="muted">Powered by Keyward's Headless Auth Flow API.</p>
+        <p class="muted">Enter your work email for automatic domain discovery, or enter an organization slug.</p>
         <form id="form-start">
-          <label for="org-slug">Organization Slug</label>
-          <input id="org-slug" name="org_slug" placeholder="acme" required />
+          <label for="org-slug">Work Email or Organization Slug</label>
+          <input id="org-slug" name="org_slug" placeholder="alice@acme.com or acme" required />
           <button type="submit" class="full">Continue</button>
         </form>
       </section>
@@ -91,6 +91,13 @@
             <button type="submit" class="full">Confirm &amp; Enable TOTP</button>
           </form>
         </div>
+
+        <hr style="border:0; border-top:1px solid var(--border); margin:16px 0;" />
+
+        <h2>Active Sessions</h2>
+        <p class="muted" id="sessions-status-text">Loading active sessions...</p>
+        <pre id="sessions-list-out" class="json"></pre>
+        <button id="btn-revoke-all-sessions" type="button" class="secondary">Sign out all other devices</button>
 
         <hr style="border:0; border-top:1px solid var(--border); margin:16px 0;" />
 

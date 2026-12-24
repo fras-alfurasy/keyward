@@ -1,5 +1,6 @@
 pub mod admin;
 pub mod auth;
+pub mod enterprise;
 pub mod error;
 pub mod flows;
 pub mod health;
@@ -38,9 +39,23 @@ pub fn build_router(core: CoreServices) -> Router {
         .route("/oauth2/revoke", post(oauth::revoke))
         .route("/oauth2/introspect", post(oauth::introspect))
         .route("/oauth2/userinfo", get(oauth::userinfo))
-        // Session authentication, Passkeys (WebAuthn), and TOTP MFA endpoints
+        // Session authentication, Passkeys (WebAuthn), TOTP MFA, Discovery, Sessions & PATs
+        .route("/auth/discover", get(enterprise::discover_org))
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
+        .route(
+            "/auth/sessions",
+            get(enterprise::list_my_sessions).delete(enterprise::revoke_all_my_sessions),
+        )
+        .route(
+            "/auth/sessions/{session_id}",
+            delete(enterprise::revoke_my_session),
+        )
+        .route(
+            "/auth/pats",
+            post(enterprise::create_my_pat).get(enterprise::list_my_pats),
+        )
+        .route("/auth/pats/{pat_id}", delete(enterprise::revoke_my_pat))
         .route(
             "/auth/passkeys/register/start",
             post(auth::passkey_register_start),
@@ -80,6 +95,80 @@ pub fn build_router(core: CoreServices) -> Router {
             post(admin::create_wasm_hook).get(admin::list_wasm_hooks),
         )
         .route("/api/v1/hooks/{hook_id}", delete(admin::delete_wasm_hook))
+        // Phase 5: Fine-Grained Permissions, Groups, Policies, Verified Domains, Sessions & PATs
+        .route(
+            "/api/v1/projects/{project_id}/permissions",
+            post(enterprise::create_permission).get(enterprise::list_permissions),
+        )
+        .route(
+            "/api/v1/permissions/{permission_id}",
+            delete(enterprise::delete_permission),
+        )
+        .route(
+            "/api/v1/roles/{role_id}/permissions",
+            get(enterprise::list_role_permissions),
+        )
+        .route(
+            "/api/v1/roles/{role_id}/permissions/{permission_id}",
+            post(enterprise::attach_permission_to_role)
+                .delete(enterprise::detach_permission_from_role),
+        )
+        .route(
+            "/api/v1/orgs/{org_id}/groups",
+            post(enterprise::create_group).get(enterprise::list_groups),
+        )
+        .route(
+            "/api/v1/groups/{group_id}",
+            delete(enterprise::delete_group),
+        )
+        .route(
+            "/api/v1/groups/{group_id}/members",
+            get(enterprise::list_group_members),
+        )
+        .route(
+            "/api/v1/groups/{group_id}/members/{user_id}",
+            post(enterprise::add_group_member).delete(enterprise::remove_group_member),
+        )
+        .route(
+            "/api/v1/groups/{group_id}/roles",
+            get(enterprise::list_group_roles),
+        )
+        .route(
+            "/api/v1/groups/{group_id}/roles/{role_id}",
+            post(enterprise::assign_group_role).delete(enterprise::revoke_group_role),
+        )
+        .route(
+            "/api/v1/orgs/{org_id}/policy",
+            get(enterprise::get_org_policy).put(enterprise::upsert_org_policy),
+        )
+        .route(
+            "/api/v1/orgs/{org_id}/domains",
+            post(enterprise::create_org_domain).get(enterprise::list_org_domains),
+        )
+        .route(
+            "/api/v1/domains/{domain_id}/verify",
+            post(enterprise::verify_org_domain),
+        )
+        .route(
+            "/api/v1/domains/{domain_id}",
+            delete(enterprise::delete_org_domain),
+        )
+        .route(
+            "/api/v1/users/{user_id}/sessions",
+            get(enterprise::admin_list_user_sessions).delete(enterprise::admin_revoke_user_sessions),
+        )
+        .route(
+            "/api/v1/users/{user_id}/unlock",
+            post(enterprise::admin_unlock_user),
+        )
+        .route(
+            "/api/v1/users/{user_id}/pats",
+            post(enterprise::admin_create_user_pat).get(enterprise::admin_list_user_pats),
+        )
+        .route(
+            "/api/v1/pats/{pat_id}",
+            delete(enterprise::admin_revoke_pat),
+        )
         // Headless-First Auth Flow State Machine API
         .route("/api/v1/flows/start", post(flows::start_flow))
         .route("/api/v1/flows/{flow_id}", get(flows::get_flow))

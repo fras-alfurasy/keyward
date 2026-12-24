@@ -1,6 +1,5 @@
 use crate::core::audit::AuditService;
 use crate::core::auth::{AuthService, LoginContext};
-use crate::core::crypto::{hash_secret, verify_secret};
 use crate::core::oidc::{AuthorizeParams, OidcService, RequestMeta, ValidatedAuthorizeRequest};
 use crate::core::passkey::{PasskeyAuthenticationStart, PasskeyService};
 use crate::core::totp::TotpService;
@@ -493,6 +492,17 @@ impl FlowService {
             });
         }
 
+        let used_passkey = internal.completed_factors.iter().any(|f| f == "passkey");
+        if !used_passkey {
+            let policy = self.auth.get_org_policy(user.org_id).await?;
+            if policy.require_mfa {
+                return Err(DomainError::AccessDenied(
+                    "organization security policy requires MFA (enroll TOTP or Passkey)"
+                        .to_string(),
+                ));
+            }
+        }
+
         if record.oauth_params_json.is_some() {
             record.current_step = FlowStep::Consent;
             record.updated_at = Utc::now();
@@ -597,60 +607,9 @@ impl FlowService {
         password: &str,
         ctx: &LoginContext,
     ) -> Result<User, DomainError> {
-        let user_opt = if identifier.contains('@') {
-            self.storage.users.get_by_email(org_id, identifier).await?
-        } else {
-            self.storage
-                .users
-                .get_by_username(org_id, identifier)
-                .await?
-        };
-
-        let Some(user) = user_opt else {
-            let _ = hash_secret("dummy-timing-equalizer");
-            self.audit
-                .record(
-                    AuditLogEntry::new(
-                        Some(org_id),
-                        None,
-                        "auth.login_failed",
-                        json!({ "reason": "unknown_user", "flow": true }),
-                    )
-                    .with_request_context(ctx.ip_address.clone(), ctx.user_agent.clone()),
-                )
-                .await;
-            return Err(DomainError::Unauthorized("invalid credentials".to_string()));
-        };
-
-        if !user.active {
-            return Err(DomainError::Unauthorized(
-                "user account is inactive".to_string(),
-            ));
-        }
-
-        let cred = self
-            .storage
-            .users
-            .get_credential(user.id)
-            .await?
-            .ok_or_else(|| DomainError::Unauthorized("invalid credentials".to_string()))?;
-
-        if !verify_secret(password, &cred.password_hash)? {
-            self.audit
-                .record(
-                    AuditLogEntry::new(
-                        Some(org_id),
-                        Some(user.id.to_string()),
-                        "auth.login_failed",
-                        json!({ "reason": "invalid_password", "flow": true }),
-                    )
-                    .with_request_context(ctx.ip_address.clone(), ctx.user_agent.clone()),
-                )
-                .await;
-            return Err(DomainError::Unauthorized("invalid credentials".to_string()));
-        }
-
-        Ok(user)
+        self.auth
+            .verify_password_credentials(org_id, identifier, password, ctx, true)
+            .await
     }
 
     async fn load_valid_flow(&self, flow_id: FlowId) -> Result<AuthFlowRecord, DomainError> {

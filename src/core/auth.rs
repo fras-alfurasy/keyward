@@ -7,11 +7,14 @@ use crate::core::telemetry::KeywardMetrics;
 use crate::core::wasm::WasmRunner;
 use crate::domain::audit::AuditLogEntry;
 use crate::domain::error::DomainError;
-use crate::domain::ids::{OrgId, SessionId};
+use crate::domain::ids::{OrgId, SessionId, UserId};
+use crate::domain::org::Organization;
+use crate::domain::policy::{OrgBranding, OrgPolicy, PersonalAccessToken};
 use crate::domain::session::Session;
 use crate::domain::user::User;
 use crate::storage::Storage;
 use chrono::{Duration, Utc};
+use serde::Serialize;
 use serde_json::json;
 use std::sync::Arc;
 
@@ -39,6 +42,15 @@ pub struct LoginOutput {
     pub expires_at: chrono::DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct DiscoveredOrg {
+    pub org_id: OrgId,
+    pub org_slug: String,
+    pub org_name: String,
+    pub require_mfa: bool,
+    pub branding: OrgBranding,
+}
+
 impl AuthService {
     pub fn new(
         config: Arc<AppConfig>,
@@ -54,6 +66,221 @@ impl AuthService {
             audit,
             metrics,
         }
+    }
+
+    pub async fn get_org_policy(&self, org_id: OrgId) -> Result<OrgPolicy, DomainError> {
+        Ok(self
+            .storage
+            .org_policies
+            .get_by_org(org_id)
+            .await?
+            .unwrap_or_else(|| OrgPolicy::default_for_org(org_id)))
+    }
+
+    pub async fn validate_password_for_org(
+        &self,
+        org_id: OrgId,
+        password: &str,
+    ) -> Result<(), DomainError> {
+        let policy = self.get_org_policy(org_id).await?;
+        policy.validate_password(password)
+    }
+
+    /// Zitadel-style organization auto-discovery by verified email domain or explicit `org_slug`.
+    pub async fn discover_org(
+        &self,
+        email: Option<&str>,
+        org_slug: Option<&str>,
+    ) -> Result<DiscoveredOrg, DomainError> {
+        let org: Organization = if let Some(slug) = org_slug.filter(|s| !s.trim().is_empty()) {
+            self.storage
+                .orgs
+                .get_by_slug(&slug.trim().to_ascii_lowercase())
+                .await?
+                .ok_or_else(|| DomainError::NotFound(format!("organization '{slug}' not found")))?
+        } else if let Some(addr) = email.filter(|s| s.contains('@')) {
+            let domain = addr
+                .split('@')
+                .nth(1)
+                .map(|d| d.trim().to_ascii_lowercase())
+                .filter(|d| !d.is_empty())
+                .ok_or_else(|| DomainError::InvalidRequest("invalid email address".to_string()))?;
+            let verified = self
+                .storage
+                .org_domains
+                .get_verified_by_domain(&domain)
+                .await?
+                .ok_or_else(|| {
+                    DomainError::NotFound(format!("no verified organization for domain '{domain}'"))
+                })?;
+            self.storage
+                .orgs
+                .get_by_id(verified.org_id)
+                .await?
+                .ok_or_else(|| DomainError::NotFound("organization not found".to_string()))?
+        } else {
+            return Err(DomainError::InvalidRequest(
+                "provide either email or org_slug".to_string(),
+            ));
+        };
+
+        let policy = self.get_org_policy(org.id).await?;
+        Ok(DiscoveredOrg {
+            org_id: org.id,
+            org_slug: org.slug,
+            org_name: org.name,
+            require_mfa: policy.require_mfa,
+            branding: policy.branding(),
+        })
+    }
+
+    /// Shared password verifier enforcing active state, brute-force account lockout,
+    /// Argon2id constant-time password verification, lockout counters, and reset on success.
+    pub async fn verify_password_credentials(
+        &self,
+        org_id: OrgId,
+        identifier: &str,
+        password: &str,
+        ctx: &LoginContext,
+        from_flow: bool,
+    ) -> Result<User, DomainError> {
+        let user = if identifier.contains('@') {
+            self.storage
+                .users
+                .get_by_email(org_id, &identifier.trim().to_ascii_lowercase())
+                .await?
+        } else {
+            self.storage
+                .users
+                .get_by_username(org_id, identifier.trim())
+                .await?
+        };
+
+        let Some(user) = user else {
+            let _ = hash_secret("dummy-timing-equalizer");
+            self.metrics.record_login_attempt("password", "failed");
+            self.audit
+                .record(
+                    AuditLogEntry::new(
+                        Some(org_id),
+                        None,
+                        "auth.login_failed",
+                        json!({ "reason": "unknown_user", "flow": from_flow }),
+                    )
+                    .with_request_context(ctx.ip_address.clone(), ctx.user_agent.clone()),
+                )
+                .await;
+            return Err(DomainError::Unauthorized("invalid credentials".to_string()));
+        };
+
+        if !user.active {
+            self.audit
+                .record(
+                    AuditLogEntry::new(
+                        Some(user.org_id),
+                        Some(user.id.to_string()),
+                        "auth.login_failed",
+                        json!({ "reason": "inactive_user", "flow": from_flow }),
+                    )
+                    .with_request_context(ctx.ip_address.clone(), ctx.user_agent.clone()),
+                )
+                .await;
+            return Err(DomainError::Unauthorized(
+                "user account is inactive".to_string(),
+            ));
+        }
+
+        let now = Utc::now();
+        if let Some(until) = user.locked_until {
+            if until > now {
+                self.metrics.record_login_attempt("password", "locked");
+                self.audit
+                    .record(
+                        AuditLogEntry::new(
+                            Some(user.org_id),
+                            Some(user.id.to_string()),
+                            "auth.login_failed",
+                            json!({
+                                "reason": "account_locked",
+                                "locked_until": until,
+                                "flow": from_flow,
+                            }),
+                        )
+                        .with_request_context(ctx.ip_address.clone(), ctx.user_agent.clone()),
+                    )
+                    .await;
+                return Err(DomainError::AccessDenied(
+                    "account temporarily locked due to repeated failed login attempts".to_string(),
+                ));
+            }
+        }
+
+        let cred = self
+            .storage
+            .users
+            .get_credential(user.id)
+            .await?
+            .ok_or_else(|| DomainError::Unauthorized("invalid credentials".to_string()))?;
+
+        if !verify_secret(password, &cred.password_hash)? {
+            self.metrics.record_login_attempt("password", "failed");
+            let policy = self.get_org_policy(user.org_id).await?;
+            let next_attempts = user.failed_login_attempts.saturating_add(1);
+            let locked_until =
+                if policy.lockout_max_attempts > 0 && next_attempts >= policy.lockout_max_attempts {
+                    let secs = policy.lockout_duration_secs.max(30) as i64;
+                    Some(now + Duration::seconds(secs))
+                } else {
+                    None
+                };
+
+            self.storage
+                .users
+                .set_lockout_state(user.id, next_attempts, locked_until)
+                .await?;
+
+            self.audit
+                .record(
+                    AuditLogEntry::new(
+                        Some(user.org_id),
+                        Some(user.id.to_string()),
+                        "auth.login_failed",
+                        json!({
+                            "reason": "invalid_password",
+                            "failed_attempts": next_attempts,
+                            "flow": from_flow,
+                        }),
+                    )
+                    .with_request_context(ctx.ip_address.clone(), ctx.user_agent.clone()),
+                )
+                .await;
+
+            if let Some(until) = locked_until {
+                self.audit
+                    .record(
+                        AuditLogEntry::new(
+                            Some(user.org_id),
+                            Some(user.id.to_string()),
+                            "auth.account_locked",
+                            json!({
+                                "failed_attempts": next_attempts,
+                                "locked_until": until,
+                            }),
+                        )
+                        .with_request_context(ctx.ip_address.clone(), ctx.user_agent.clone()),
+                    )
+                    .await;
+            }
+
+            return Err(DomainError::Unauthorized("invalid credentials".to_string()));
+        }
+
+        // Successful password verification: reset failed attempts / expired lock
+        if user.failed_login_attempts > 0 || user.locked_until.is_some() {
+            self.storage.users.set_lockout_state(user.id, 0, None).await?;
+        }
+
+        Ok(user)
     }
 
     #[tracing::instrument(name = "auth.login_with_password", skip(self, password, ctx))]
@@ -75,79 +302,32 @@ impl AuthService {
                 .ok_or_else(|| DomainError::Unauthorized("invalid credentials".to_string()))?
                 .id,
             (None, None) => {
-                return Err(DomainError::InvalidRequest(
-                    "either org_id or org_slug is required".to_string(),
-                ))
+                // Attempt verified email domain auto-discovery!
+                if let Some(domain) = identifier.split('@').nth(1) {
+                    if let Some(d) = self
+                        .storage
+                        .org_domains
+                        .get_verified_by_domain(&domain.trim().to_ascii_lowercase())
+                        .await?
+                    {
+                        d.org_id
+                    } else {
+                        return Err(DomainError::InvalidRequest(
+                            "either org_id, org_slug, or a verified email domain is required"
+                                .to_string(),
+                        ));
+                    }
+                } else {
+                    return Err(DomainError::InvalidRequest(
+                        "either org_id or org_slug is required".to_string(),
+                    ));
+                }
             }
         };
 
-        let user = if identifier.contains('@') {
-            self.storage
-                .users
-                .get_by_email(resolved_org_id, identifier)
-                .await?
-        } else {
-            self.storage
-                .users
-                .get_by_username(resolved_org_id, identifier)
-                .await?
-        };
-
-        let Some(user) = user else {
-            // Perform a dummy Argon2id work factor to reduce user-enumeration timing signals.
-            let _ = hash_secret("dummy-timing-equalizer");
-            self.metrics.record_login_attempt("password", "failed");
-            self.audit
-                .record(
-                    AuditLogEntry::new(
-                        Some(resolved_org_id),
-                        None,
-                        "auth.login_failed",
-                        json!({ "reason": "unknown_user" }),
-                    )
-                    .with_request_context(ctx.ip_address, ctx.user_agent),
-                )
-                .await;
-            return Err(DomainError::Unauthorized("invalid credentials".to_string()));
-        };
-
-        if !user.active {
-            self.audit
-                .record(
-                    AuditLogEntry::new(
-                        Some(user.org_id),
-                        Some(user.id.to_string()),
-                        "auth.login_failed",
-                        json!({ "reason": "inactive_user" }),
-                    )
-                    .with_request_context(ctx.ip_address, ctx.user_agent),
-                )
-                .await;
-            return Err(DomainError::Unauthorized("user account is inactive".to_string()));
-        }
-
-        let cred = self
-            .storage
-            .users
-            .get_credential(user.id)
-            .await?
-            .ok_or_else(|| DomainError::Unauthorized("invalid credentials".to_string()))?;
-
-        if !verify_secret(password, &cred.password_hash)? {
-            self.metrics.record_login_attempt("password", "failed");
-            self.audit
-                .record(
-                    AuditLogEntry::new(
-                        Some(user.org_id),
-                        Some(user.id.to_string()),
-                        "auth.login_failed",
-                        json!({ "reason": "invalid_password" }),
-                    )
-                    .with_request_context(ctx.ip_address, ctx.user_agent),
-                )
-                .await;
-            return Err(DomainError::Unauthorized("invalid credentials".to_string()));
-        }
+        let user = self
+            .verify_password_credentials(resolved_org_id, identifier, password, &ctx, false)
+            .await?;
 
         self.wasm
             .run_post_login(
@@ -225,10 +405,42 @@ impl AuthService {
             .ok_or_else(|| DomainError::Unauthorized("invalid session".to_string()))?;
 
         if session.revoked_at.is_some() || session.expires_at <= Utc::now() {
-            return Err(DomainError::Unauthorized("session expired or revoked".to_string()));
+            return Err(DomainError::Unauthorized(
+                "session expired or revoked".to_string(),
+            ));
         }
 
         Ok(session)
+    }
+
+    pub async fn list_active_sessions(&self, user_id: UserId) -> Result<Vec<Session>, DomainError> {
+        self.storage
+            .sessions
+            .list_active_by_user(user_id, Utc::now())
+            .await
+    }
+
+    pub async fn revoke_user_session(
+        &self,
+        user_id: UserId,
+        session_id: SessionId,
+    ) -> Result<bool, DomainError> {
+        let Some(sess) = self.storage.sessions.get_by_id(session_id).await? else {
+            return Ok(false);
+        };
+        if sess.user_id != user_id {
+            return Err(DomainError::AccessDenied(
+                "session does not belong to user".to_string(),
+            ));
+        }
+        self.storage.sessions.revoke(session_id, Utc::now()).await
+    }
+
+    pub async fn revoke_all_user_sessions(&self, user_id: UserId) -> Result<u64, DomainError> {
+        self.storage
+            .sessions
+            .revoke_all_for_user(user_id, Utc::now())
+            .await
     }
 
     pub async fn logout(
@@ -260,5 +472,48 @@ impl AuthService {
             .await;
 
         Ok(())
+    }
+
+    /// Verifies a Personal Access Token (`kw_pat_<prefix>_<secret>`) using prefix lookup + Argon2id hash.
+    pub async fn verify_pat(
+        &self,
+        raw_pat: &str,
+    ) -> Result<(PersonalAccessToken, User), DomainError> {
+        if !raw_pat.starts_with("kw_pat_") || raw_pat.len() < 18 {
+            return Err(DomainError::Unauthorized(
+                "invalid personal access token".to_string(),
+            ));
+        }
+        let prefix = &raw_pat[..15];
+        let candidates = self.storage.pats.list_by_prefix(prefix).await?;
+        let now = Utc::now();
+
+        for pat in candidates {
+            if pat.revoked_at.is_some() {
+                continue;
+            }
+            if let Some(exp) = pat.expires_at {
+                if exp <= now {
+                    continue;
+                }
+            }
+            if verify_secret(raw_pat, &pat.token_hash)? {
+                let user = self
+                    .storage
+                    .users
+                    .get_by_id(pat.user_id)
+                    .await?
+                    .ok_or_else(|| DomainError::Unauthorized("user not found".to_string()))?;
+                if !user.active {
+                    return Err(DomainError::Unauthorized("user is inactive".to_string()));
+                }
+                let _ = self.storage.pats.touch_last_used(pat.id, now).await;
+                return Ok((pat, user));
+            }
+        }
+
+        Err(DomainError::Unauthorized(
+            "invalid or revoked personal access token".to_string(),
+        ))
     }
 }

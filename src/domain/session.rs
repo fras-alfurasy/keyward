@@ -5,12 +5,14 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Session {
     pub id: SessionId,
+    #[serde(skip_serializing)]
     pub token_hash: String,
     pub user_id: UserId,
     pub org_id: OrgId,
+    #[serde(skip_serializing)]
     pub csrf_token: String,
     pub ip_address: Option<String>,
     pub user_agent: Option<String>,

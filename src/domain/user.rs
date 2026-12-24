@@ -13,6 +13,9 @@ pub struct User {
     pub display_name: Option<String>,
     pub email_verified: bool,
     pub active: bool,
+    #[serde(default)]
+    pub failed_login_attempts: i32,
+    pub locked_until: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

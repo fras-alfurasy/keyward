@@ -63,7 +63,8 @@
       <a class="docs-nav-link" href="/docs/live-playground" data-page="live-playground" data-group="Getting Started">Live API Explorer</a>
 
       <div class="docs-group-title">Identity &amp; RBAC</div>
-      <a class="docs-nav-link" href="/docs/rbac-roles" data-page="rbac-roles" data-group="Identity & RBAC">RBAC Roles &amp; Permissions</a>
+      <a class="docs-nav-link" href="/docs/rbac-roles" data-page="rbac-roles" data-group="Identity & RBAC">RBAC Roles, Permissions &amp; Groups</a>
+      <a class="docs-nav-link" href="/docs/policies-domains" data-page="policies-domains" data-group="Identity & RBAC">Policies, Sessions, Domains &amp; PATs</a>
       <a class="docs-nav-link" href="/docs/app-integration" data-page="app-integration" data-group="Identity & RBAC">Verifying JWTs in Your App</a>
 
       <div class="docs-group-title">OAuth 2.1 &amp; OIDC</div>
@@ -390,42 +391,27 @@ make smoke</pre>
           </ul>
         </section>
 
-        <!-- ==================== PAGE 5: RBAC ROLES & PERMISSIONS ==================== -->
-        <section id="rbac-roles" class="docs-section" data-title="RBAC Roles & Permissions" data-group="Identity & RBAC">
-          <h1>RBAC Roles &amp; Permissions</h1>
+        <!-- ==================== PAGE 5: RBAC ROLES, PERMISSIONS & GROUPS ==================== -->
+        <section id="rbac-roles" class="docs-section" data-title="RBAC Roles, Permissions & Groups" data-group="Identity & RBAC">
+          <h1>RBAC Roles, Permissions &amp; Groups</h1>
           <p class="docs-lead">
-            Model coarse-grained roles, fine-grained <code>resource:action</code> permissions, or dynamic Wasmtime
-            permission expansion — all cryptographically signed into every user's JWT.
+            First-class project-scoped Permissions bundled into Roles, plus Organization Groups — resolving effective
+            <code>"roles"</code> and deduplicated <code>"permissions"</code> directly into signed JWTs and
+            <code>/oauth2/userinfo</code>.
           </p>
 
-          <h2>Why Roles Are Free-Form Strings</h2>
+          <h2>How Effective Access Resolution Works</h2>
           <p>
-            In <strong>Roles &amp; RBAC</strong> inside the <a href="/admin">Admin Console</a>, each role has a
-            <strong>Name</strong> and <strong>Description</strong> without a fixed list of hard-coded permissions.
-            Because Keyward is a multi-tenant Identity Provider serving any number of downstream applications, your
-            apps define what each role unlocks while Keyward authoritatively manages memberships and embeds them
-            into every issued token.
+            Keyward supports full enterprise RBAC out of the box:
           </p>
-
-          <div class="callout emerald">
-            <strong>Automatic Token Injection:</strong> Whenever a user completes an OAuth 2.1 login or token refresh for
-            a client inside <code>project_id</code>, Keyward embeds all roles assigned to that user in that project under
-            the <code>"roles"</code> claim in <code>access_token</code>, <code>id_token</code>, and <code>/oauth2/userinfo</code>.
-          </div>
-
-          <h2>Three Production Authorization Patterns</h2>
           <ol>
-            <li><strong>Coarse-Grained Roles:</strong> Create roles like <code>admin</code>, <code>developer</code>, <code>viewer</code> and check <code>claims.roles.includes("admin")</code> in your app.</li>
-            <li><strong>Fine-Grained <code>resource:action</code> Permission Roles:</strong> Name roles directly as permissions (<code>billing:read</code>, <code>billing:write</code>, <code>users:manage</code>) and assign multiple permission-roles per user.</li>
-            <li><strong>Dynamic Role &rarr; Permissions via Wasm Hook:</strong> Assign broad roles in Keyward, then attach a <code>pre_token_issue</code> Wasmtime hook that maps <code>input.roles</code> into a computed <code>"permissions": [...]</code> JWT claim before signing.</li>
+            <li><strong>Project Permissions:</strong> Create fine-grained permissions (e.g. <code>billing:read</code>, <code>billing:write</code>, <code>users:manage</code>) under a Project.</li>
+            <li><strong>Role-Permission Bundles:</strong> Attach any set of project permissions to a Role (e.g. <code>finance-admin</code> &rarr; <code>[billing:read, billing:write]</code>).</li>
+            <li><strong>Direct &amp; Group Role Assignments:</strong> Assign Roles directly to Users <em>or</em> to Organization <strong>Groups</strong> (e.g. <code>Platform Engineering</code>).</li>
+            <li><strong>Automatic Token Claims:</strong> On login or token refresh, Keyward unions direct + group-inherited roles and expands all attached permissions into deduplicated <code>"roles"</code> and <code>"permissions"</code> arrays inside every EdDSA JWT.</li>
           </ol>
 
-          <h2>Create &amp; Assign Roles</h2>
-          <p>
-            You can create roles in the <a href="/admin">Admin Console</a> (<strong>Roles &amp; RBAC &rarr; + New Role</strong>,
-            including one-click presets like <code>admin</code> and <code>billing:write</code>), via the REST API, or declaratively via GitOps YAML:
-          </p>
-
+          <h2>Create Permissions, Roles &amp; Groups via REST API</h2>
           <div class="code-group" data-code-group>
             <div class="code-tabs">
               <div class="code-tab-list">
@@ -437,32 +423,42 @@ make smoke</pre>
               <button class="copy-btn" data-group-copy type="button">Copy</button>
             </div>
             <div class="code-panel" data-group-panel="rbac-api">
-              <pre data-lang="bash"># 1. Create a project-scoped role or resource:action permission
-ROLE_ID=$(curl -sS -X POST "http://localhost:8080/api/v1/projects/${PROJECT_ID}/roles" \
+              <pre data-lang="bash"># 1. Create a first-class project permission
+PERM_ID=$(curl -sS -X POST "http://localhost:8080/api/v1/projects/${PROJECT_ID}/permissions" \
   -H "Authorization: Bearer dev-admin-secret" \
   -H "Content-Type: application/json" \
-  -d '{"name":"billing:write","description":"Manage customer subscriptions"}' | jq -r .id)
+  -d '{"name":"billing:write","description":"Manage subscriptions"}' | jq -r .id)
 
-# 2. Assign the role to a user in the same organization
-curl -sS -X POST "http://localhost:8080/api/v1/users/${USER_ID}/roles/${ROLE_ID}" \
+# 2. Attach permission to a project role
+curl -sS -X POST "http://localhost:8080/api/v1/roles/${ROLE_ID}/permissions/${PERM_ID}" \
   -H "Authorization: Bearer dev-admin-secret"
 
-# 3. Inspect all roles currently assigned to the user
-curl -sS "http://localhost:8080/api/v1/users/${USER_ID}/roles" \
+# 3. Create an org group, add user, and assign role to the group
+GROUP_ID=$(curl -sS -X POST "http://localhost:8080/api/v1/orgs/${ORG_ID}/groups" \
+  -H "Authorization: Bearer dev-admin-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Finance Team"}' | jq -r .id)
+curl -sS -X POST "http://localhost:8080/api/v1/groups/${GROUP_ID}/members/${USER_ID}" \
+  -H "Authorization: Bearer dev-admin-secret"
+curl -sS -X POST "http://localhost:8080/api/v1/groups/${GROUP_ID}/roles/${ROLE_ID}" \
   -H "Authorization: Bearer dev-admin-secret"</pre>
             </div>
             <div class="code-panel hidden" data-group-panel="rbac-yaml">
-              <pre data-lang="yaml"># Declarative roles inside config/seed-identity.yaml
-projects:
-  - slug: core-app
-    name: Core Application
-    roles:
-      - name: admin
-        description: Full administrative access
-      - name: billing:read
-        description: Read-only billing and invoice access
-      - name: billing:write
-        description: Modify subscriptions and payment methods</pre>
+              <pre data-lang="yaml">organizations:
+  - slug: acme
+    name: Acme Corporation
+    groups:
+      - name: Finance Team
+        description: Billing &amp; invoicing operators
+    projects:
+      - slug: core
+        name: Core Platform
+        permissions:
+          - name: billing:read
+          - name: billing:write
+        roles:
+          - name: finance-admin
+            permissions: ["billing:read", "billing:write"]</pre>
             </div>
             <div class="code-panel hidden" data-group-panel="rbac-jwt">
               <pre data-lang="json">{
@@ -470,14 +466,63 @@ projects:
   "sub": "01948a3f-7e22-7c00-8a11-94c2f90e10ab",
   "aud": "acme-web",
   "org_id": "01948a10-4b11-7a12-90f0-112233445566",
-  "client_id": "acme-web",
   "scope": "openid profile email",
-  "roles": ["admin", "billing:write"],
-  "token_use": "access",
-  "exp": 1766613000
+  "roles": ["finance-admin"],
+  "permissions": ["billing:read", "billing:write"],
+  "token_use": "access"
 }</pre>
             </div>
           </div>
+        </section>
+
+        <!-- ==================== PAGE 5b: POLICIES, SESSIONS, DOMAINS & MACHINE AUTH ==================== -->
+        <section id="policies-domains" class="docs-section" data-title="Policies, Sessions, Domains & PATs" data-group="Identity & RBAC">
+          <h1>Policies, Sessions, Domains &amp; Machine Auth</h1>
+          <p class="docs-lead">
+            Per-organization password complexity, brute-force account lockout, MFA enforcement, Zitadel-style verified
+            domain auto-discovery &amp; login branding, active session management, Personal Access Tokens, and RFC 7523
+            <code>private_key_jwt</code>.
+          </p>
+
+          <h2>Security Policies &amp; Custom Login Branding</h2>
+          <p>
+            Configure per-organization policies via <span class="endpoint-badge ep-put">PUT</span><code>/api/v1/orgs/{org_id}/policy</code>
+            or in the Admin Console under <strong>Policies &amp; Domains</strong>:
+          </p>
+          <div class="doc-code">
+            <div class="doc-code-head">
+              <span class="doc-code-head-left"><span class="code-dots" aria-hidden="true"><span class="d1"></span><span class="d2"></span><span class="d3"></span></span>bash</span>
+              <button class="copy-btn" type="button">Copy</button>
+            </div>
+            <pre data-lang="bash">curl -sS -X PUT "http://localhost:8080/api/v1/orgs/${ORG_ID}/policy" \
+  -H "Authorization: Bearer dev-admin-secret" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "min_password_length": 12,
+    "require_uppercase": true,
+    "require_number": true,
+    "require_symbol": true,
+    "lockout_max_attempts": 5,
+    "lockout_duration_secs": 900,
+    "require_mfa": false,
+    "brand_title": "Acme Cloud Identity",
+    "brand_primary_color": "#10b981"
+  }'</pre>
+          </div>
+
+          <h2>Verified Domain Auto-Discovery &amp; Session Management</h2>
+          <ul class="endpoint-list">
+            <li><span class="endpoint-badge ep-post">POST</span><code>/api/v1/orgs/{org_id}/domains</code> &amp; <span class="endpoint-badge ep-post">POST</span><code>/api/v1/domains/{id}/verify</code> — Register &amp; verify email domains (e.g. <code>acme.com</code>)</li>
+            <li><span class="endpoint-badge ep-get">GET</span><code>/auth/discover?email=alice@acme.com</code> — Auto-discover organization slug &amp; login branding from a user's work email</li>
+            <li><span class="endpoint-badge ep-get">GET</span><span class="endpoint-badge ep-del">DELETE</span><code>/auth/sessions</code> &amp; <code>/api/v1/users/{id}/sessions</code> — Inspect active sessions and revoke single or all devices</li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/api/v1/users/{id}/unlock</code> — Immediately unlock a brute-force locked user account</li>
+          </ul>
+
+          <h2>Personal Access Tokens (PATs) &amp; RFC 7523 <code>private_key_jwt</code></h2>
+          <ul class="endpoint-list">
+            <li><span class="endpoint-badge ep-post">POST</span><code>/api/v1/users/{id}/pats</code> &amp; <code>/auth/pats</code> — Issue Argon2id-hashed <code>kw_pat_...</code> tokens accepted by <code>/oauth2/userinfo</code> and <code>/oauth2/introspect</code></li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/oauth2/token</code> — Confidential clients with a registered <code>public_key_pem</code> authenticate without shared secrets via <code>client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer</code> (EdDSA/ES256/RS256)</li>
+          </ul>
         </section>
 
         <!-- ==================== PAGE 6: VERIFYING JWTS IN YOUR APP ==================== -->

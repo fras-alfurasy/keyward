@@ -15,6 +15,12 @@
     users: [],
     userRoles: {}, // { [userId]: Role[] }
     roles: [],
+    permissions: [],
+    rolePermissions: {}, // { [roleId]: Permission[] }
+    groups: [],
+    groupDetails: {}, // { [groupId]: { members: User[], roles: Role[] } }
+    orgPolicy: null,
+    domains: [],
     clients: [],
     hooks: [],
     auditItems: [],
@@ -44,6 +50,7 @@
     clients: "OAuth 2.1 Clients",
     audit: "Audit Logs",
     hooks: "Wasm Hooks",
+    policies: "Policies & Domains",
   };
 
   // =========================================================================
@@ -58,6 +65,10 @@
     shieldPlus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="14"/><line x1="9" y1="11" x2="15" y2="11"/></svg>`,
     userCheck: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/></svg>`,
     userSlash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="18" y1="8" x2="23" y2="13"/><line x1="23" y1="8" x2="18" y2="13"/></svg>`,
+    unlock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>`,
+    check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+    key: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>`,
+    users: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
     terminal: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>`,
   };
 
@@ -586,16 +597,22 @@
     }
 
     try {
-      const [projects, users, hooks, auditPage] = await Promise.all([
+      const [projects, users, hooks, auditPage, groups, orgPolicy, domains] = await Promise.all([
         api(`/api/v1/orgs/${state.activeOrgId}/projects`),
         api(`/api/v1/orgs/${state.activeOrgId}/users`),
         api(`/api/v1/orgs/${state.activeOrgId}/hooks`),
         api(`/api/v1/orgs/${state.activeOrgId}/audit-logs?limit=${state.auditLimit}&offset=${state.auditOffset}`),
+        api(`/api/v1/orgs/${state.activeOrgId}/groups`),
+        api(`/api/v1/orgs/${state.activeOrgId}/policy`),
+        api(`/api/v1/orgs/${state.activeOrgId}/domains`),
       ]);
 
       state.projects = Array.isArray(projects) ? projects : [];
       state.users = Array.isArray(users) ? users : [];
       state.hooks = Array.isArray(hooks) ? hooks : [];
+      state.groups = Array.isArray(groups) ? groups : [];
+      state.orgPolicy = orgPolicy || null;
+      state.domains = Array.isArray(domains) ? domains : [];
       state.auditItems = Array.isArray(auditPage?.items) ? auditPage.items : [];
       state.auditTotal = Number(auditPage?.total ?? state.auditItems.length);
 
@@ -607,7 +624,7 @@
       }
 
       renderProjectSelectors();
-      await Promise.all([loadProjectScopeData(), loadAllUserRoles()]);
+      await Promise.all([loadProjectScopeData(), loadAllUserRoles(), loadAllGroupDetails()]);
 
       updateSidebarCounts();
       updateTopologyAndPosture();
@@ -621,23 +638,63 @@
   async function loadProjectScopeData() {
     if (!state.connected || !state.activeProjectId) {
       state.roles = [];
+      state.permissions = [];
+      state.rolePermissions = {};
       state.clients = [];
       updateSidebarCounts();
       updateTopologyAndPosture();
       return;
     }
     try {
-      const [roles, clients] = await Promise.all([
+      const [roles, permissions, clients] = await Promise.all([
         api(`/api/v1/projects/${state.activeProjectId}/roles`),
+        api(`/api/v1/projects/${state.activeProjectId}/permissions`),
         api(`/api/v1/projects/${state.activeProjectId}/clients`),
       ]);
       state.roles = Array.isArray(roles) ? roles : [];
+      state.permissions = Array.isArray(permissions) ? permissions : [];
       state.clients = Array.isArray(clients) ? clients : [];
+      const rpMap = {};
+      await Promise.all(
+        state.roles.map(async (r) => {
+          try {
+            rpMap[r.id] = await api(`/api/v1/roles/${r.id}/permissions`);
+          } catch {
+            rpMap[r.id] = [];
+          }
+        })
+      );
+      state.rolePermissions = rpMap;
       updateSidebarCounts();
       updateTopologyAndPosture();
     } catch (err) {
       toast(err.message, "error");
     }
+  }
+
+  async function loadAllGroupDetails() {
+    const map = {};
+    if (!state.connected || !state.groups.length) {
+      state.groupDetails = map;
+      return;
+    }
+    await Promise.all(
+      state.groups.map(async (g) => {
+        try {
+          const [members, roles] = await Promise.all([
+            api(`/api/v1/groups/${g.id}/members`),
+            api(`/api/v1/groups/${g.id}/roles`),
+          ]);
+          map[g.id] = {
+            members: Array.isArray(members) ? members : [],
+            roles: Array.isArray(roles) ? roles : [],
+          };
+        } catch {
+          map[g.id] = { members: [], roles: [] };
+        }
+      })
+    );
+    state.groupDetails = map;
   }
 
   async function loadAllUserRoles() {
@@ -713,6 +770,7 @@
     $("count-clients").textContent = state.connected ? String(state.clients.length) : dash;
     $("count-audit").textContent = state.connected ? String(state.auditTotal) : dash;
     $("count-hooks").textContent = state.connected ? String(state.hooks.length) : dash;
+    $("count-domains").textContent = state.connected ? String(state.domains.length) : dash;
   }
 
   // =========================================================================
@@ -863,6 +921,9 @@
         break;
       case "hooks":
         renderHooksTable();
+        break;
+      case "policies":
+        renderPoliciesTab();
         break;
     }
   }
@@ -1107,7 +1168,10 @@
               .join("")}</div>`
           : `<span class="muted">None</span>`;
 
-        const statusBadge = u.active
+        const isLocked = u.locked_until && new Date(u.locked_until).getTime() > Date.now();
+        const statusBadge = isLocked
+          ? `<span class="badge warn"><span class="dot"></span>Locked</span>`
+          : u.active
           ? `<span class="badge ok"><span class="dot"></span>Active</span>`
           : `<span class="badge danger"><span class="dot"></span>Disabled</span>`;
 
@@ -1127,7 +1191,8 @@
             <td>${statusBadge}</td>
             <td>
               <div class="actions-cell">
-                <button class="icon-btn" type="button" data-action="inspect-user" data-id="${esc(u.id)}" data-tooltip="Inspect & edit user">${ICON.eye}</button>
+                <button class="icon-btn" type="button" data-action="inspect-user" data-id="${esc(u.id)}" data-tooltip="Inspect user, sessions & PATs">${ICON.eye}</button>
+                ${isLocked ? `<button class="icon-btn ok" type="button" data-action="unlock-user" data-id="${esc(u.id)}" data-tooltip="Unlock locked account">${ICON.unlock}</button>` : ""}
                 <button class="icon-btn ok" type="button" data-action="assign-user-role" data-id="${esc(u.id)}" data-tooltip="Assign RBAC role">${ICON.shieldPlus}</button>
                 <button class="icon-btn ${u.active ? "warn" : "ok"}" type="button" data-action="toggle-user" data-id="${esc(u.id)}" data-tooltip="${u.active ? "Disable account" : "Enable account"}">${u.active ? ICON.userSlash : ICON.userCheck}</button>
                 <button class="icon-btn" type="button" data-action="copy-text" data-val="${esc(u.id)}" data-tooltip="Copy user ID">${ICON.copy}</button>
@@ -1227,8 +1292,19 @@
     });
   }
 
-  function inspectUserDrawer(user) {
+  async function inspectUserDrawer(user) {
     const roles = state.userRoles[user.id] || [];
+    let sessions = [];
+    let pats = [];
+    try {
+      [sessions, pats] = await Promise.all([
+        api(`/api/v1/users/${user.id}/sessions`),
+        api(`/api/v1/users/${user.id}/pats`),
+      ]);
+    } catch {
+      // non-fatal
+    }
+    const isLocked = user.locked_until && new Date(user.locked_until).getTime() > Date.now();
     openDrawer({
       title: user.display_name || user.email,
       bodyHtml: `
@@ -1236,19 +1312,29 @@
           <div class="kv-row"><span class="k">User ID</span><span class="v mono">${esc(user.id)}</span></div>
           <div class="kv-row"><span class="k">Email</span><span class="v">${esc(user.email)}</span></div>
           <div class="kv-row"><span class="k">Username</span><span class="v mono">${esc(user.username)}</span></div>
-          <div class="kv-row"><span class="k">Status</span><span class="v">${user.active ? `<span class="badge ok">Active</span>` : `<span class="badge danger">Disabled</span>`}</span></div>
-          <div class="kv-row"><span class="k">Email Verified</span><span class="v">${user.email_verified ? "Yes" : "No"}</span></div>
-          <div class="kv-row"><span class="k">Created</span><span class="v">${esc(fmtDate(user.created_at))}</span></div>
+          <div class="kv-row"><span class="k">Status</span><span class="v">${isLocked ? `<span class="badge warn">Locked</span>` : user.active ? `<span class="badge ok">Active</span>` : `<span class="badge danger">Disabled</span>`}</span></div>
+          <div class="kv-row"><span class="k">Failed Logins</span><span class="v mono">${esc(user.failed_login_attempts || 0)}</span></div>
+          <div class="kv-row"><span class="k">Active Sessions</span><span class="v mono">${sessions.length}</span></div>
           <div class="kv-row"><span class="k">Assigned Roles</span><span class="v">${roles.length ? roles.map((r) => `<span class="badge blue" style="margin-left:4px;">${esc(r.name)}</span>`).join("") : "None"}</span></div>
         </div>
-        <h4 style="margin:18px 0 10px;font-size:13px;">Update Profile or Reset Password</h4>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+          ${isLocked ? `<button class="btn btn-secondary btn-sm" type="button" id="d-unlock-user">Unlock Account</button>` : ""}
+          <button class="btn btn-danger btn-sm" type="button" id="d-revoke-sessions">Revoke All Sessions (${sessions.length})</button>
+          <button class="btn btn-secondary btn-sm" type="button" id="d-issue-pat">+ Issue Personal Access Token</button>
+        </div>
+        <div id="d-pat-secret-wrap" class="secret-callout hidden">
+          <div class="secret-callout-head"><span>One-Time PAT Token (copy now)</span></div>
+          <pre class="code-box" id="d-pat-secret-pre"></pre>
+        </div>
+        ${pats.length ? `<div style="margin-bottom:14px;"><strong style="font-size:12px;">Personal Access Tokens (${pats.length})</strong><div style="margin-top:6px;display:grid;gap:6px;">${pats.map((p) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 10px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border);font-size:12px;"><span><strong>${esc(p.name)}</strong> <span class="mono muted">${esc(p.token_prefix)}…</span></span>${p.revoked_at ? `<span class="badge danger">Revoked</span>` : `<button class="btn btn-danger btn-sm" type="button" data-revoke-pat="${esc(p.id)}">Revoke</button>`}</div>`).join("")}</div></div>` : ""}
+        <h4 style="margin:14px 0 10px;font-size:13px;">Update Profile or Reset Password</h4>
         <form id="drawer-form-edit-user">
           <div class="field">
             <label class="field-label" for="d-eu-name">Display Name</label>
             <input type="text" id="d-eu-name" value="${esc(user.display_name || "")}" />
           </div>
           <div class="field">
-            <label class="field-label" for="d-eu-pwd">New Password (optional, min 8 chars)</label>
+            <label class="field-label" for="d-eu-pwd">New Password (enforces org password policy)</label>
             <input type="password" id="d-eu-pwd" minlength="8" placeholder="Leave blank to keep current password" />
           </div>
         </form>
@@ -1259,6 +1345,52 @@
       `,
       onMount(drawer) {
         drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        const unlockBtn = drawer.querySelector("#d-unlock-user");
+        if (unlockBtn) {
+          unlockBtn.addEventListener("click", async () => {
+            try {
+              await api(`/api/v1/users/${user.id}/unlock`, { method: "POST" });
+              toast(`Unlocked ${user.email}`, "success");
+              closeDrawer();
+              await loadOrgScopeData();
+            } catch (err) {
+              toast(err.message, "error");
+            }
+          });
+        }
+        drawer.querySelector("#d-revoke-sessions").addEventListener("click", async () => {
+          try {
+            const res = await api(`/api/v1/users/${user.id}/sessions`, { method: "DELETE" });
+            toast(`Revoked ${res.revoked_count} active session(s)`, "success");
+            inspectUserDrawer(user);
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+        drawer.querySelector("#d-issue-pat").addEventListener("click", async () => {
+          try {
+            const res = await api(`/api/v1/users/${user.id}/pats`, {
+              method: "POST",
+              body: { name: `cli-pat-${Date.now().toString().slice(-4)}`, scopes: ["openid", "profile", "email"], expires_in_days: 90 },
+            });
+            drawer.querySelector("#d-pat-secret-pre").textContent = res.token;
+            drawer.querySelector("#d-pat-secret-wrap").classList.remove("hidden");
+            toast("Personal Access Token created — copy it now!", "success");
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+        drawer.querySelectorAll("[data-revoke-pat]").forEach((b) => {
+          b.addEventListener("click", async () => {
+            try {
+              await api(`/api/v1/pats/${b.dataset.revokePat}`, { method: "DELETE" });
+              toast("PAT revoked", "success");
+              inspectUserDrawer(user);
+            } catch (err) {
+              toast(err.message, "error");
+            }
+          });
+        });
         drawer.querySelector("#drawer-form-edit-user").addEventListener("submit", async (e) => {
           e.preventDefault();
           const pwd = drawer.querySelector("#d-eu-pwd").value;
@@ -1282,39 +1414,315 @@
   $("btn-new-user").addEventListener("click", openCreateUserDrawer);
 
   // =========================================================================
-  // TAB: Roles & RBAC
+  // TAB: Roles, Permissions & Groups
   // =========================================================================
   function renderRolesTable() {
     const tbody = $("roles-tbody");
     $("roles-total-badge").textContent = `${state.roles.length} role${state.roles.length === 1 ? "" : "s"}`;
     if (!state.connected || !state.activeProjectId) {
       tbody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>No project selected</strong>Select or create a project to manage RBAC roles.</td></tr>`;
-      return;
+    } else if (!state.roles.length) {
+      tbody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>No roles defined</strong>Click "+ New Role" to define project roles.</td></tr>`;
+    } else {
+      tbody.innerHTML = state.roles
+        .map((r) => {
+          const perms = state.rolePermissions[r.id] || [];
+          const permsHtml = perms.length
+            ? `<div class="role-list">${perms
+                .map(
+                  (p) => `
+                    <span class="role-chip" style="background:var(--emerald-soft);border-color:rgba(16,185,129,0.35);color:#34d399;">
+                      ${esc(p.name)}
+                      <button class="chip-remove" type="button" data-action="detach-role-perm" data-role-id="${esc(r.id)}" data-perm-id="${esc(p.id)}" data-tooltip="Detach permission ${esc(p.name)}">×</button>
+                    </span>
+                  `
+                )
+                .join("")}</div>`
+            : `<span class="muted">None attached</span>`;
+          return `
+            <tr>
+              <td><span class="badge blue">${esc(r.name)}</span></td>
+              <td>${permsHtml}</td>
+              <td class="muted">${esc(r.description || "—")}</td>
+              <td class="muted">${esc(fmtDate(r.created_at))}</td>
+              <td>
+                <div class="actions-cell">
+                  <button class="icon-btn ok" type="button" data-action="attach-role-perm" data-id="${esc(r.id)}" data-tooltip="Attach permission to role">${ICON.key}</button>
+                  <button class="icon-btn ok" type="button" data-action="assign-specific-role" data-id="${esc(r.id)}" data-tooltip="Assign role to user">${ICON.shieldPlus}</button>
+                  <button class="icon-btn" type="button" data-action="copy-text" data-val="${esc(r.id)}" data-tooltip="Copy role ID">${ICON.copy}</button>
+                  <button class="icon-btn danger" type="button" data-action="delete-role" data-id="${esc(r.id)}" data-tooltip="Delete role">${ICON.trash}</button>
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join("");
     }
-    if (!state.roles.length) {
-      tbody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>No roles defined</strong>Click "+ New Role" to define project permissions.</td></tr>`;
-      return;
+
+    // Project Permissions table
+    const pBody = $("permissions-tbody");
+    $("perms-total-badge").textContent = `${state.permissions.length} permission${state.permissions.length === 1 ? "" : "s"}`;
+    if (!state.connected || !state.activeProjectId) {
+      pBody.innerHTML = `<tr><td colspan="3" class="empty-state">Select a project to manage permissions.</td></tr>`;
+    } else if (!state.permissions.length) {
+      pBody.innerHTML = `<tr><td colspan="3" class="empty-state"><strong>No permissions yet</strong>Click "+ New Permission" (e.g. billing:read).</td></tr>`;
+    } else {
+      pBody.innerHTML = state.permissions
+        .map(
+          (p) => `
+            <tr>
+              <td><span class="badge ok">${esc(p.name)}</span></td>
+              <td class="muted">${esc(p.description || "—")}</td>
+              <td>
+                <div class="actions-cell">
+                  <button class="icon-btn" type="button" data-action="copy-text" data-val="${esc(p.name)}" data-tooltip="Copy permission name">${ICON.copy}</button>
+                  <button class="icon-btn danger" type="button" data-action="delete-permission" data-id="${esc(p.id)}" data-tooltip="Delete permission">${ICON.trash}</button>
+                </div>
+              </td>
+            </tr>
+          `
+        )
+        .join("");
     }
-    tbody.innerHTML = state.roles
-      .map(
-        (r) => `
-          <tr>
-            <td><span class="badge blue">${esc(r.name)}</span></td>
-            <td class="muted">${esc(r.description || "—")}</td>
-            <td class="mono muted">${esc(r.id)}</td>
-            <td class="muted">${esc(fmtDate(r.created_at))}</td>
-            <td>
-              <div class="actions-cell">
-                <button class="icon-btn ok" type="button" data-action="assign-specific-role" data-id="${esc(r.id)}" data-tooltip="Assign role to user">${ICON.shieldPlus}</button>
-                <button class="icon-btn" type="button" data-action="copy-text" data-val="${esc(r.id)}" data-tooltip="Copy role ID">${ICON.copy}</button>
-                <button class="icon-btn danger" type="button" data-action="delete-role" data-id="${esc(r.id)}" data-tooltip="Delete role">${ICON.trash}</button>
-              </div>
-            </td>
-          </tr>
-        `
-      )
-      .join("");
+
+    // Organization Groups table
+    const gBody = $("groups-tbody");
+    $("groups-total-badge").textContent = `${state.groups.length} group${state.groups.length === 1 ? "" : "s"}`;
+    if (!state.connected || !state.activeOrgId) {
+      gBody.innerHTML = `<tr><td colspan="3" class="empty-state">Select an organization to manage groups.</td></tr>`;
+    } else if (!state.groups.length) {
+      gBody.innerHTML = `<tr><td colspan="3" class="empty-state"><strong>No groups yet</strong>Create groups to assign roles to teams at once.</td></tr>`;
+    } else {
+      gBody.innerHTML = state.groups
+        .map((g) => {
+          const det = state.groupDetails[g.id] || { members: [], roles: [] };
+          const roleChips = det.roles.map((r) => `<span class="badge blue" style="margin-right:4px;">${esc(r.name)}</span>`).join("");
+          return `
+            <tr>
+              <td>
+                <strong>${esc(g.name)}</strong>
+                <div class="muted" style="font-size:12px;">${esc(g.description || "—")}</div>
+              </td>
+              <td>
+                <div class="muted" style="font-size:12px;margin-bottom:4px;">${det.members.length} member(s)</div>
+                <div>${roleChips || `<span class="muted">No roles</span>`}</div>
+              </td>
+              <td>
+                <div class="actions-cell">
+                  <button class="icon-btn" type="button" data-action="manage-group" data-id="${esc(g.id)}" data-tooltip="Manage group members & roles">${ICON.users}</button>
+                  <button class="icon-btn danger" type="button" data-action="delete-group" data-id="${esc(g.id)}" data-tooltip="Delete group">${ICON.trash}</button>
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join("");
+    }
   }
+
+  function openCreatePermissionDrawer() {
+    if (!state.connected) return openAuthModal();
+    if (!state.activeProjectId) return toast("Select or create a project first", "error");
+    const presets = ["billing:read", "billing:write", "users:manage", "projects:admin", "audit:read", "docs:write"];
+    openDrawer({
+      title: "New Project Permission",
+      bodyHtml: `
+        <form id="drawer-form-perm">
+          <div class="field">
+            <label class="field-label">Quick Presets</label>
+            <div class="filter-chips">${presets.map((p) => `<button class="chip-btn" type="button" data-perm-preset="${esc(p)}">${esc(p)}</button>`).join("")}</div>
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-p-name">Permission Name</label>
+            <input type="text" id="d-p-name" placeholder="billing:read" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-p-desc">Description</label>
+            <textarea id="d-p-desc" rows="2" placeholder="Read access to billing & invoices"></textarea>
+          </div>
+        </form>
+      `,
+      footHtml: `
+        <button class="btn btn-secondary" type="button" id="d-cancel">Cancel</button>
+        <button class="btn btn-primary" type="submit" form="drawer-form-perm">Create Permission</button>
+      `,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        const nameEl = drawer.querySelector("#d-p-name");
+        drawer.querySelectorAll("[data-perm-preset]").forEach((b) => {
+          b.addEventListener("click", () => { nameEl.value = b.dataset.permPreset; nameEl.focus(); });
+        });
+        nameEl.focus();
+        drawer.querySelector("#drawer-form-perm").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          try {
+            const created = await api(`/api/v1/projects/${state.activeProjectId}/permissions`, {
+              method: "POST",
+              body: { name: nameEl.value.trim(), description: drawer.querySelector("#d-p-desc").value.trim() || null },
+            });
+            toast(`Created permission "${created.name}"`, "success");
+            closeDrawer();
+            await loadProjectScopeData();
+            renderActiveTab();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+      },
+    });
+  }
+
+  function openAttachPermissionDrawer(roleId) {
+    if (!state.permissions.length) return toast("Create a project permission first", "error");
+    const role = state.roles.find((r) => r.id === roleId);
+    openDrawer({
+      title: `Attach Permission → ${role ? role.name : "Role"}`,
+      bodyHtml: `
+        <form id="drawer-form-attach-perm">
+          <div class="field">
+            <label class="field-label" for="d-ap-perm">Select Project Permission</label>
+            <select id="d-ap-perm" required>${state.permissions.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select>
+          </div>
+        </form>
+      `,
+      footHtml: `
+        <button class="btn btn-secondary" type="button" id="d-cancel">Cancel</button>
+        <button class="btn btn-primary" type="submit" form="drawer-form-attach-perm">Attach Permission</button>
+      `,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        drawer.querySelector("#drawer-form-attach-perm").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const pid = drawer.querySelector("#d-ap-perm").value;
+          try {
+            await api(`/api/v1/roles/${roleId}/permissions/${pid}`, { method: "POST" });
+            toast("Permission attached to role", "success");
+            closeDrawer();
+            await loadProjectScopeData();
+            renderActiveTab();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+      },
+    });
+  }
+
+  function openCreateGroupDrawer() {
+    if (!state.connected) return openAuthModal();
+    if (!state.activeOrgId) return toast("Select an organization first", "error");
+    openDrawer({
+      title: "New Organization Group",
+      bodyHtml: `
+        <form id="drawer-form-group">
+          <div class="field">
+            <label class="field-label" for="d-g-name">Group Name</label>
+            <input type="text" id="d-g-name" placeholder="Platform Engineering" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-g-desc">Description</label>
+            <textarea id="d-g-desc" rows="2" placeholder="Core infrastructure engineers"></textarea>
+          </div>
+        </form>
+      `,
+      footHtml: `
+        <button class="btn btn-secondary" type="button" id="d-cancel">Cancel</button>
+        <button class="btn btn-primary" type="submit" form="drawer-form-group">Create Group</button>
+      `,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        drawer.querySelector("#d-g-name").focus();
+        drawer.querySelector("#drawer-form-group").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          try {
+            const created = await api(`/api/v1/orgs/${state.activeOrgId}/groups`, {
+              method: "POST",
+              body: { name: drawer.querySelector("#d-g-name").value.trim(), description: drawer.querySelector("#d-g-desc").value.trim() || null },
+            });
+            toast(`Created group "${created.name}"`, "success");
+            closeDrawer();
+            await loadOrgScopeData();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+      },
+    });
+  }
+
+  function openManageGroupDrawer(group) {
+    const det = state.groupDetails[group.id] || { members: [], roles: [] };
+    openDrawer({
+      title: `Group · ${group.name}`,
+      bodyHtml: `
+        <div class="field">
+          <label class="field-label">Members (${det.members.length})</label>
+          <div class="role-list" style="margin-bottom:10px;">${det.members.length ? det.members.map((u) => `<span class="role-chip">${esc(u.email)} <button class="chip-remove" type="button" data-gm-rem="${esc(u.id)}">×</button></span>`).join("") : `<span class="muted">No members yet</span>`}</div>
+          ${state.users.length ? `<div style="display:flex;gap:8px;"><select id="d-gm-user">${state.users.map((u) => `<option value="${esc(u.id)}">${esc(u.email)}</option>`).join("")}</select><button class="btn btn-secondary btn-sm" type="button" id="d-gm-add">Add</button></div>` : ""}
+        </div>
+        <div class="field" style="margin-top:18px;">
+          <label class="field-label">Assigned Roles (${det.roles.length})</label>
+          <div class="role-list" style="margin-bottom:10px;">${det.roles.length ? det.roles.map((r) => `<span class="role-chip">${esc(r.name)} <button class="chip-remove" type="button" data-gr-rem="${esc(r.id)}">×</button></span>`).join("") : `<span class="muted">No roles assigned</span>`}</div>
+          ${state.roles.length ? `<div style="display:flex;gap:8px;"><select id="d-gr-role">${state.roles.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join("")}</select><button class="btn btn-secondary btn-sm" type="button" id="d-gr-add">Assign</button></div>` : `<span class="muted">Select a project with roles to assign.</span>`}
+        </div>
+      `,
+      footHtml: `<button class="btn btn-secondary" type="button" id="d-close">Done</button>`,
+      onMount(drawer) {
+        drawer.querySelector("#d-close").addEventListener("click", closeDrawer);
+        const addMemberBtn = drawer.querySelector("#d-gm-add");
+        if (addMemberBtn) {
+          addMemberBtn.addEventListener("click", async () => {
+            try {
+              const uid = drawer.querySelector("#d-gm-user").value;
+              await api(`/api/v1/groups/${group.id}/members/${uid}`, { method: "POST" });
+              toast("Member added to group", "success");
+              await loadAllGroupDetails();
+              renderRolesTable();
+              openManageGroupDrawer(group);
+            } catch (err) { toast(err.message, "error"); }
+          });
+        }
+        drawer.querySelectorAll("[data-gm-rem]").forEach((b) => {
+          b.addEventListener("click", async () => {
+            try {
+              await api(`/api/v1/groups/${group.id}/members/${b.dataset.gmRem}`, { method: "DELETE" });
+              toast("Member removed from group", "success");
+              await loadAllGroupDetails();
+              renderRolesTable();
+              openManageGroupDrawer(group);
+            } catch (err) { toast(err.message, "error"); }
+          });
+        });
+        const addRoleBtn = drawer.querySelector("#d-gr-add");
+        if (addRoleBtn) {
+          addRoleBtn.addEventListener("click", async () => {
+            try {
+              const rid = drawer.querySelector("#d-gr-role").value;
+              await api(`/api/v1/groups/${group.id}/roles/${rid}`, { method: "POST" });
+              toast("Role assigned to group", "success");
+              await loadAllGroupDetails();
+              renderRolesTable();
+              openManageGroupDrawer(group);
+            } catch (err) { toast(err.message, "error"); }
+          });
+        }
+        drawer.querySelectorAll("[data-gr-rem]").forEach((b) => {
+          b.addEventListener("click", async () => {
+            try {
+              await api(`/api/v1/groups/${group.id}/roles/${b.dataset.grRem}`, { method: "DELETE" });
+              toast("Role revoked from group", "success");
+              await loadAllGroupDetails();
+              renderRolesTable();
+              openManageGroupDrawer(group);
+            } catch (err) { toast(err.message, "error"); }
+          });
+        });
+      },
+    });
+  }
+
+  $("btn-new-permission").addEventListener("click", openCreatePermissionDrawer);
+  $("btn-new-group").addEventListener("click", openCreateGroupDrawer);
 
   function openCreateRoleDrawer() {
     if (!state.connected) return openAuthModal();
@@ -1551,6 +1959,10 @@
               <label class="checkbox-pill"><input type="checkbox" name="grant" value="urn:ietf:params:oauth:grant-type:token-exchange" />RFC 8693 token-exchange</label>
             </div>
           </div>
+          <div class="field">
+            <label class="field-label" for="d-c-pem">Public Key PEM (optional — RFC 7523 private_key_jwt)</label>
+            <textarea id="d-c-pem" rows="3" placeholder="-----BEGIN PUBLIC KEY-----&#10;...&#10;-----END PUBLIC KEY-----"></textarea>
+          </div>
         </form>
       `,
       footHtml: `
@@ -1577,6 +1989,7 @@
           ).map((cb) => cb.value);
 
           const customId = drawer.querySelector("#d-c-id").value.trim();
+          const pubPem = drawer.querySelector("#d-c-pem").value.trim();
           const payload = {
             name: drawer.querySelector("#d-c-name").value.trim(),
             ...(customId ? { client_id: customId } : {}),
@@ -1584,6 +1997,7 @@
             redirect_uris: uris,
             allowed_scopes: scopes,
             grant_types: grants,
+            ...(pubPem ? { public_key_pem: pubPem } : {}),
           };
           try {
             const res = await api(`/api/v1/projects/${state.activeProjectId}/clients`, {
@@ -2003,6 +2417,128 @@
   $("btn-new-hook").addEventListener("click", openUploadHookDrawer);
 
   // =========================================================================
+  // TAB: Policies, Branding & Verified Domains
+  // =========================================================================
+  function renderPoliciesTab() {
+    const activeOrg = state.orgs.find((o) => o.id === state.activeOrgId);
+    $("policy-org-badge").textContent = activeOrg ? `Org: ${activeOrg.slug}` : "No Org";
+    const p = state.orgPolicy;
+    if (p) {
+      $("pol-min-len").value = p.min_password_length ?? 8;
+      $("pol-req-upper").checked = Boolean(p.require_uppercase);
+      $("pol-req-lower").checked = Boolean(p.require_lowercase);
+      $("pol-req-num").checked = Boolean(p.require_number);
+      $("pol-req-sym").checked = Boolean(p.require_symbol);
+      $("pol-lockout-max").value = p.lockout_max_attempts ?? 0;
+      $("pol-lockout-dur").value = p.lockout_duration_secs ?? 900;
+      $("pol-req-mfa").checked = Boolean(p.require_mfa);
+      $("pol-brand-title").value = p.brand_title || "";
+      $("pol-brand-logo").value = p.brand_logo_url || "";
+      $("pol-brand-color").value = p.brand_primary_color || "";
+    }
+
+    const tbody = $("domains-tbody");
+    $("domains-total-badge").textContent = `${state.domains.length} domain${state.domains.length === 1 ? "" : "s"}`;
+    if (!state.connected || !state.activeOrgId) {
+      tbody.innerHTML = `<tr><td colspan="5" class="empty-state">Select an organization to manage verified domains.</td></tr>`;
+      return;
+    }
+    if (!state.domains.length) {
+      tbody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>No domains configured</strong>Add a domain (e.g. acme.com) for automatic login discovery.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = state.domains
+      .map(
+        (d) => `
+          <tr>
+            <td><strong>${esc(d.domain)}</strong></td>
+            <td class="mono muted">${esc(d.verification_token)}</td>
+            <td>${d.verified ? `<span class="badge ok"><span class="dot"></span>Verified</span>` : `<span class="badge warn">Pending</span>`}</td>
+            <td class="muted">${esc(fmtDate(d.created_at))}</td>
+            <td>
+              <div class="actions-cell">
+                ${!d.verified ? `<button class="icon-btn ok" type="button" data-action="verify-domain" data-id="${esc(d.id)}" data-tooltip="Mark domain verified">${ICON.check}</button>` : ""}
+                <button class="icon-btn" type="button" data-action="copy-text" data-val="${esc(d.verification_token)}" data-tooltip="Copy DNS TXT token">${ICON.copy}</button>
+                <button class="icon-btn danger" type="button" data-action="delete-domain" data-id="${esc(d.id)}" data-tooltip="Delete domain">${ICON.trash}</button>
+              </div>
+            </td>
+          </tr>
+        `
+      )
+      .join("");
+  }
+
+  $("form-org-policy").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!state.connected || !state.activeOrgId) return openAuthModal();
+    try {
+      const updated = await api(`/api/v1/orgs/${state.activeOrgId}/policy`, {
+        method: "PUT",
+        body: {
+          min_password_length: Number($("pol-min-len").value) || 8,
+          require_uppercase: $("pol-req-upper").checked,
+          require_lowercase: $("pol-req-lower").checked,
+          require_number: $("pol-req-num").checked,
+          require_symbol: $("pol-req-sym").checked,
+          lockout_max_attempts: Number($("pol-lockout-max").value) || 0,
+          lockout_duration_secs: Number($("pol-lockout-dur").value) || 900,
+          require_mfa: $("pol-req-mfa").checked,
+          brand_title: $("pol-brand-title").value.trim(),
+          brand_logo_url: $("pol-brand-logo").value.trim(),
+          brand_primary_color: $("pol-brand-color").value.trim(),
+        },
+      });
+      state.orgPolicy = updated;
+      toast("Organization security & branding policy saved", "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  $("btn-new-domain").addEventListener("click", () => {
+    if (!state.connected) return openAuthModal();
+    if (!state.activeOrgId) return toast("Select an organization first", "error");
+    openDrawer({
+      title: "Add Organization Domain",
+      bodyHtml: `
+        <form id="drawer-form-domain">
+          <div class="field">
+            <label class="field-label" for="d-dom-name">Email Domain</label>
+            <input type="text" id="d-dom-name" placeholder="acme.com" required />
+            <p class="muted" style="font-size:12px;margin:5px 0 0;">Users entering <code>alice@acme.com</code> on <code>/login</code> will auto-discover this organization and branding.</p>
+          </div>
+          <label class="checkbox-pill">
+            <input type="checkbox" id="d-dom-verified" />
+            Mark verified immediately (admin override)
+          </label>
+        </form>
+      `,
+      footHtml: `
+        <button class="btn btn-secondary" type="button" id="d-cancel">Cancel</button>
+        <button class="btn btn-primary" type="submit" form="drawer-form-domain">Add Domain</button>
+      `,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        drawer.querySelector("#d-dom-name").focus();
+        drawer.querySelector("#drawer-form-domain").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          try {
+            const created = await api(`/api/v1/orgs/${state.activeOrgId}/domains`, {
+              method: "POST",
+              body: { domain: drawer.querySelector("#d-dom-name").value.trim(), verified: drawer.querySelector("#d-dom-verified").checked },
+            });
+            toast(`Added domain ${created.domain}`, "success");
+            closeDrawer();
+            await loadOrgScopeData();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+      },
+    });
+  });
+
+  // =========================================================================
   // Delegated Table Action Handler (All Icon Buttons & Role Revoke Chips)
   // =========================================================================
   document.addEventListener("click", async (e) => {
@@ -2123,6 +2659,81 @@
           if (!ok) break;
           await api(`/api/v1/users/${id}`, { method: "DELETE" });
           toast(`Deleted user ${u.email}`, "success");
+          await loadOrgScopeData();
+          break;
+        }
+
+        case "unlock-user":
+          await api(`/api/v1/users/${id}/unlock`, { method: "POST" });
+          toast("User account unlocked", "success");
+          await loadOrgScopeData();
+          break;
+
+        case "attach-role-perm":
+          openAttachPermissionDrawer(id);
+          break;
+
+        case "detach-role-perm":
+          await api(`/api/v1/roles/${btn.dataset.roleId}/permissions/${btn.dataset.permId}`, { method: "DELETE" });
+          toast("Permission detached from role", "success");
+          await loadProjectScopeData();
+          renderRolesTable();
+          break;
+
+        case "delete-permission": {
+          const p = state.permissions.find((x) => x.id === id);
+          if (!p) break;
+          const ok = await confirmDialog({
+            title: `Delete permission "${p.name}"?`,
+            message: "This detaches the permission from all roles.",
+            confirmText: "Delete Permission",
+          });
+          if (!ok) break;
+          await api(`/api/v1/permissions/${id}`, { method: "DELETE" });
+          toast(`Deleted permission "${p.name}"`, "success");
+          await loadProjectScopeData();
+          renderRolesTable();
+          break;
+        }
+
+        case "manage-group": {
+          const g = state.groups.find((x) => x.id === id);
+          if (g) openManageGroupDrawer(g);
+          break;
+        }
+
+        case "delete-group": {
+          const g = state.groups.find((x) => x.id === id);
+          if (!g) break;
+          const ok = await confirmDialog({
+            title: `Delete group "${g.name}"?`,
+            message: "All members will lose roles inherited exclusively through this group.",
+            confirmText: "Delete Group",
+          });
+          if (!ok) break;
+          await api(`/api/v1/groups/${id}`, { method: "DELETE" });
+          toast(`Deleted group "${g.name}"`, "success");
+          await loadOrgScopeData();
+          break;
+        }
+
+        case "verify-domain":
+          await api(`/api/v1/domains/${id}/verify`, { method: "POST" });
+          toast("Domain marked as verified", "success");
+          await loadOrgScopeData();
+          break;
+
+        case "delete-domain": {
+          const d = state.domains.find((x) => x.id === id);
+          if (!d) break;
+          const ok = await confirmDialog({
+            title: `Remove domain "${d.domain}"?`,
+            message: "Auto-discovery for this email domain will stop immediately.",
+            confirmText: "Delete Domain",
+          });
+          if (!ok) break;
+          await api(`/api/v1/domains/${id}`, { method: "DELETE" });
+          toast(`Deleted domain ${d.domain}`, "success");
           await loadOrgScopeData();
           break;
         }

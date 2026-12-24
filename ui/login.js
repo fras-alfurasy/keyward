@@ -75,6 +75,51 @@
     return JSON.parse(atob(padded));
   }
 
+  async function applyOrgDiscovery(emailOrSlug) {
+    try {
+      const q = emailOrSlug.includes("@")
+        ? `email=${encodeURIComponent(emailOrSlug)}`
+        : `org_slug=${encodeURIComponent(emailOrSlug)}`;
+      const disc = await apiJson(`/auth/discover?${q}`, { method: "GET" });
+      if (disc && disc.branding) {
+        if (disc.branding.brand_title) {
+          document.getElementById("brand-title").textContent = disc.branding.brand_title;
+        }
+        if (disc.branding.brand_logo_url) {
+          document.getElementById("brand-logo").src = disc.branding.brand_logo_url;
+        }
+        if (disc.branding.brand_primary_color) {
+          document.documentElement.style.setProperty("--accent", disc.branding.brand_primary_color);
+        }
+      }
+      return disc ? disc.org_slug : emailOrSlug;
+    } catch {
+      return emailOrSlug;
+    }
+  }
+
+  async function refreshActiveSessions() {
+    const statusEl = document.getElementById("sessions-status-text");
+    const preEl = document.getElementById("sessions-list-out");
+    if (!statusEl || !preEl) return;
+    try {
+      const list = await apiJson("/auth/sessions", { method: "GET" });
+      statusEl.textContent = `${list.length} active session(s) on your account.`;
+      preEl.textContent = JSON.stringify(
+        list.map((s) => ({
+          id: s.id,
+          ip: s.ip_address,
+          user_agent: s.user_agent,
+          expires_at: s.expires_at,
+        })),
+        null,
+        2
+      );
+    } catch (err) {
+      statusEl.textContent = `Could not load sessions: ${err.message}`;
+    }
+  }
+
   async function refreshTotpStatus() {
     const statusEl = document.getElementById("totp-status-text");
     try {
@@ -125,14 +170,19 @@
       );
       showStep("complete");
       refreshTotpStatus();
+      refreshActiveSessions();
     }
   }
 
-  async function startFlow(orgSlug) {
+  async function startFlow(orgSlugOrEmail) {
     try {
       clearAlert();
-      currentOrgSlug = orgSlug;
-      const payload = { org_slug: orgSlug };
+      const resolvedSlug = await applyOrgDiscovery(orgSlugOrEmail);
+      currentOrgSlug = resolvedSlug;
+      if (orgSlugOrEmail.includes("@")) {
+        document.getElementById("identifier").value = orgSlugOrEmail;
+      }
+      const payload = { org_slug: resolvedSlug };
       const oauth = oauthParamsFromUrl();
       if (oauth) payload.oauth = oauth;
       const view = await apiJson("/api/v1/flows/start", {
@@ -143,6 +193,19 @@
     } catch (err) {
       showAlert(err.message);
     }
+  }
+
+  const btnRevokeAll = document.getElementById("btn-revoke-all-sessions");
+  if (btnRevokeAll) {
+    btnRevokeAll.addEventListener("click", async () => {
+      try {
+        const res = await apiJson("/auth/sessions", { method: "DELETE" });
+        showAlert(`Revoked ${res.revoked_count} active session(s). Please sign in again.`, "info");
+        showStep("start");
+      } catch (err) {
+        showAlert(err.message);
+      }
+    });
   }
 
   document.getElementById("form-start").addEventListener("submit", async (e) => {

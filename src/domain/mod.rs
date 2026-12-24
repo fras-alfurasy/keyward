@@ -4,6 +4,7 @@ pub mod hook;
 pub mod ids;
 pub mod oauth;
 pub mod org;
+pub mod policy;
 pub mod rbac;
 pub mod session;
 pub mod user;

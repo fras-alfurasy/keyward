@@ -7,8 +7,9 @@ pub mod sqlite;
 
 use crate::domain::error::DomainError;
 use crate::storage::traits::{
-    AuditLogRepository, AuthCodeRepository, AuthFlowRepository, ClientRepository, HealthRepository,
-    OrgRepository, PasskeyRepository, ProjectRepository, RefreshTokenRepository, RoleRepository,
+    AuditLogRepository, AuthCodeRepository, AuthFlowRepository, ClientRepository, GroupRepository,
+    HealthRepository, OrgDomainRepository, OrgPolicyRepository, OrgRepository, PasskeyRepository,
+    PatRepository, PermissionRepository, ProjectRepository, RefreshTokenRepository, RoleRepository,
     SessionRepository, SigningKeyRepository, TotpRepository, UserRepository, WasmHookRepository,
 };
 use anyhow::{bail, Result};
@@ -31,6 +32,11 @@ pub struct Storage {
     pub wasm_hooks: Arc<dyn WasmHookRepository>,
     pub auth_flows: Arc<dyn AuthFlowRepository>,
     pub health: Arc<dyn HealthRepository>,
+    pub permissions: Arc<dyn PermissionRepository>,
+    pub groups: Arc<dyn GroupRepository>,
+    pub org_policies: Arc<dyn OrgPolicyRepository>,
+    pub org_domains: Arc<dyn OrgDomainRepository>,
+    pub pats: Arc<dyn PatRepository>,
 }
 
 impl Storage {
@@ -73,6 +79,11 @@ impl Storage {
             + WasmHookRepository
             + AuthFlowRepository
             + HealthRepository
+            + PermissionRepository
+            + GroupRepository
+            + OrgPolicyRepository
+            + OrgDomainRepository
+            + PatRepository
             + 'static,
     {
         Self {
@@ -90,7 +101,12 @@ impl Storage {
             totp: backend.clone(),
             wasm_hooks: backend.clone(),
             auth_flows: backend.clone(),
-            health: backend,
+            health: backend.clone(),
+            permissions: backend.clone(),
+            groups: backend.clone(),
+            org_policies: backend.clone(),
+            org_domains: backend.clone(),
+            pats: backend,
         }
     }
 }

@@ -71,3 +71,7 @@ define_id!(WebAuthnChallengeId);
 define_id!(BackupCodeId);
 define_id!(WasmHookId);
 define_id!(FlowId);
+define_id!(PermissionId);
+define_id!(GroupId);
+define_id!(OrgDomainId);
+define_id!(PatId);

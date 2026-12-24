@@ -170,6 +170,9 @@ pub struct TokenRequestForm {
     pub scope: Option<String>,
     pub client_id: Option<String>,
     pub client_secret: Option<String>,
+    // RFC 7523 private_key_jwt client assertion parameters
+    pub client_assertion_type: Option<String>,
+    pub client_assertion: Option<String>,
     // RFC 8693 Token Exchange parameters
     pub subject_token: Option<String>,
     pub subject_token_type: Option<String>,
@@ -194,7 +197,12 @@ pub async fn token(
     }
     let client = core
         .oidc
-        .authenticate_client(client_id.as_deref(), client_secret.as_deref())
+        .authenticate_client_full(
+            client_id.as_deref(),
+            client_secret.as_deref(),
+            form.client_assertion_type.as_deref(),
+            form.client_assertion.as_deref(),
+        )
         .await?;
 
     let token_resp = match form.grant_type.as_str() {
@@ -275,6 +283,8 @@ pub struct RevokeRequestForm {
     pub token_type_hint: Option<String>,
     pub client_id: Option<String>,
     pub client_secret: Option<String>,
+    pub client_assertion_type: Option<String>,
+    pub client_assertion: Option<String>,
 }
 
 pub async fn revoke(
@@ -286,7 +296,12 @@ pub async fn revoke(
         resolve_client_credentials(&headers, form.client_id.as_deref(), form.client_secret.as_deref())?;
     let client = core
         .oidc
-        .authenticate_client(client_id.as_deref(), client_secret.as_deref())
+        .authenticate_client_full(
+            client_id.as_deref(),
+            client_secret.as_deref(),
+            form.client_assertion_type.as_deref(),
+            form.client_assertion.as_deref(),
+        )
         .await?;
 
     core.oidc
@@ -303,6 +318,8 @@ pub struct IntrospectRequestForm {
     pub token_type_hint: Option<String>,
     pub client_id: Option<String>,
     pub client_secret: Option<String>,
+    pub client_assertion_type: Option<String>,
+    pub client_assertion: Option<String>,
 }
 
 pub async fn introspect(
@@ -314,7 +331,12 @@ pub async fn introspect(
         resolve_client_credentials(&headers, form.client_id.as_deref(), form.client_secret.as_deref())?;
     let client = core
         .oidc
-        .authenticate_client(client_id.as_deref(), client_secret.as_deref())
+        .authenticate_client_full(
+            client_id.as_deref(),
+            client_secret.as_deref(),
+            form.client_assertion_type.as_deref(),
+            form.client_assertion.as_deref(),
+        )
         .await?;
 
     if client.client_type != crate::domain::oauth::ClientType::Confidential {
@@ -338,7 +360,12 @@ pub async fn userinfo(
         DomainError::Unauthorized("missing Bearer access token".to_string())
     })?;
 
-    let info = core.oidc.userinfo(access_token).await?;
+    let info = if access_token.starts_with("kw_pat_") {
+        let (pat, user) = core.auth.verify_pat(access_token).await?;
+        core.oidc.userinfo_for_pat(&pat, &user).await?
+    } else {
+        core.oidc.userinfo(access_token).await?
+    };
     let mut resp = Json(info).into_response();
     resp.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

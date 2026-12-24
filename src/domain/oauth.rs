@@ -94,6 +94,8 @@ pub struct OAuthClient {
     pub redirect_uris: Vec<String>,
     pub allowed_scopes: Vec<String>,
     pub grant_types: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_key_pem: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

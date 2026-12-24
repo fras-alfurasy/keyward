@@ -11,6 +11,7 @@ use crate::domain::error::DomainError;
 use crate::domain::ids::{OrgId, RefreshTokenId, TokenFamilyId, UserId};
 use crate::domain::oauth::{AuthorizationCode, ClientType, OAuthClient, RefreshToken};
 use crate::storage::Storage;
+use base64::Engine;
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -19,6 +20,8 @@ use url::Url;
 use uuid::Uuid;
 
 pub const GRANT_TYPE_TOKEN_EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
+pub const CLIENT_ASSERTION_TYPE_JWT_BEARER: &str =
+    "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
 pub const TOKEN_TYPE_ACCESS_TOKEN: &str = "urn:ietf:params:oauth:token-type:access_token";
 pub const TOKEN_TYPE_JWT: &str = "urn:ietf:params:oauth:token-type:jwt";
 
@@ -87,6 +90,8 @@ pub struct AccessTokenClaims {
     pub token_use: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub act: Option<ActorClaim>,
     #[serde(flatten, default)]
@@ -114,6 +119,8 @@ pub struct IdTokenClaims {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<String>,
     #[serde(flatten, default)]
     pub extra: Map<String, Value>,
 }
@@ -146,6 +153,8 @@ pub struct UserInfoResponse {
     pub email_verified: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -213,6 +222,7 @@ impl OidcService {
             "token_endpoint_auth_methods_supported": [
                 "client_secret_basic",
                 "client_secret_post",
+                "private_key_jwt",
                 "none"
             ],
             "code_challenge_methods_supported": ["S256"],
@@ -229,7 +239,8 @@ impl OidcService {
                 "preferred_username",
                 "name",
                 "org_id",
-                "roles"
+                "roles",
+                "permissions"
             ]
         })
     }
@@ -352,6 +363,30 @@ impl OidcService {
         client_id: Option<&str>,
         client_secret: Option<&str>,
     ) -> Result<OAuthClient, DomainError> {
+        self.authenticate_client_full(client_id, client_secret, None, None)
+            .await
+    }
+
+    /// Authenticates an OAuth 2.1 client via `client_secret_basic`, `client_secret_post`,
+    /// `none` (public PKCE), or RFC 7523 `private_key_jwt` (`client_assertion`).
+    pub async fn authenticate_client_full(
+        &self,
+        client_id: Option<&str>,
+        client_secret: Option<&str>,
+        client_assertion_type: Option<&str>,
+        client_assertion: Option<&str>,
+    ) -> Result<OAuthClient, DomainError> {
+        // RFC 7523 private_key_jwt authentication
+        if let Some(assertion) = client_assertion.filter(|s| !s.trim().is_empty()) {
+            let assertion_type = client_assertion_type.unwrap_or("");
+            if assertion_type != CLIENT_ASSERTION_TYPE_JWT_BEARER {
+                return Err(DomainError::InvalidClient(
+                    "unsupported client_assertion_type; expected jwt-bearer".to_string(),
+                ));
+            }
+            return self.verify_private_key_jwt(client_id, assertion).await;
+        }
+
         let client_id = client_id
             .filter(|s| !s.is_empty())
             .ok_or_else(|| DomainError::InvalidClient("missing client_id".to_string()))?;
@@ -366,7 +401,9 @@ impl OidcService {
         match client.client_type {
             ClientType::Confidential => {
                 let provided_secret = client_secret.ok_or_else(|| {
-                    DomainError::InvalidClient("client_secret is required".to_string())
+                    DomainError::InvalidClient(
+                        "client_secret or private_key_jwt client_assertion is required".to_string(),
+                    )
                 })?;
                 let stored_hash = client.client_secret_hash.as_deref().ok_or_else(|| {
                     DomainError::InvalidClient("client secret not configured".to_string())
@@ -384,6 +421,104 @@ impl OidcService {
                     ));
                 }
             }
+        }
+
+        Ok(client)
+    }
+
+    async fn verify_private_key_jwt(
+        &self,
+        explicit_client_id: Option<&str>,
+        assertion: &str,
+    ) -> Result<OAuthClient, DomainError> {
+        #[derive(Deserialize)]
+        struct AssertionClaims {
+            iss: String,
+            sub: String,
+            aud: serde_json::Value,
+            #[allow(dead_code)]
+            exp: i64,
+        }
+
+        let header = jsonwebtoken::decode_header(assertion)
+            .map_err(|_| DomainError::InvalidClient("malformed client_assertion JWT".to_string()))?;
+
+        // Extract unverified sub to locate client_id if explicit client_id omitted
+        let parts: Vec<&str> = assertion.split('.').collect();
+        if parts.len() != 3 {
+            return Err(DomainError::InvalidClient("invalid client_assertion format".to_string()));
+        }
+        let payload_bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(parts[1])
+            .map_err(|_| DomainError::InvalidClient("invalid client_assertion payload".to_string()))?;
+        let unverified: AssertionClaims = serde_json::from_slice(&payload_bytes)
+            .map_err(|_| DomainError::InvalidClient("invalid client_assertion claims".to_string()))?;
+
+        let cid = explicit_client_id
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&unverified.sub);
+
+        if unverified.iss != cid || unverified.sub != cid {
+            return Err(DomainError::InvalidClient(
+                "client_assertion iss and sub must match client_id".to_string(),
+            ));
+        }
+
+        let client = self
+            .storage
+            .clients
+            .get_by_client_id(cid)
+            .await?
+            .ok_or_else(|| DomainError::InvalidClient("unknown client_id".to_string()))?;
+
+        if client.client_type != ClientType::Confidential {
+            return Err(DomainError::InvalidClient(
+                "private_key_jwt requires a confidential client".to_string(),
+            ));
+        }
+
+        let pem = client.public_key_pem.as_deref().ok_or_else(|| {
+            DomainError::InvalidClient(
+                "client has no registered public_key_pem for private_key_jwt".to_string(),
+            )
+        })?;
+
+        let decoding_key = match header.alg {
+            jsonwebtoken::Algorithm::EdDSA => jsonwebtoken::DecodingKey::from_ed_pem(pem.as_bytes()),
+            jsonwebtoken::Algorithm::ES256 => jsonwebtoken::DecodingKey::from_ec_pem(pem.as_bytes()),
+            jsonwebtoken::Algorithm::RS256 => jsonwebtoken::DecodingKey::from_rsa_pem(pem.as_bytes()),
+            _ => {
+                return Err(DomainError::InvalidClient(
+                    "unsupported client_assertion alg; use EdDSA, ES256, or RS256".to_string(),
+                ));
+            }
+        }
+        .map_err(|e| DomainError::InvalidClient(format!("invalid client public_key_pem: {e}")))?;
+
+        let mut validation = jsonwebtoken::Validation::new(header.alg);
+        validation.validate_exp = true;
+        validation.validate_aud = false;
+        validation.set_issuer(&[cid]);
+
+        let token_data = jsonwebtoken::decode::<AssertionClaims>(assertion, &decoding_key, &validation)
+            .map_err(|e| {
+                DomainError::InvalidClient(format!("invalid client_assertion signature/claims: {e}"))
+            })?;
+
+        let expected_token_ep = format!("{}/oauth2/token", self.config.issuer());
+        let expected_issuer = self.config.issuer();
+        let aud_valid = match &token_data.claims.aud {
+            Value::String(s) => s == &expected_token_ep || s == &expected_issuer,
+            Value::Array(arr) => arr.iter().any(|v| {
+                v.as_str()
+                    .is_some_and(|s| s == expected_token_ep || s == expected_issuer)
+            }),
+            _ => false,
+        };
+        if !aud_valid {
+            return Err(DomainError::InvalidClient(format!(
+                "client_assertion aud must match '{expected_token_ep}'"
+            )));
         }
 
         Ok(client)
@@ -459,14 +594,11 @@ impl OidcService {
             return Err(DomainError::InvalidGrant("user is inactive".to_string()));
         }
 
-        let roles = self
+        let access = self
             .storage
-            .roles
-            .list_user_roles(user.id, Some(client.project_id))
-            .await?
-            .into_iter()
-            .map(|r| r.name)
-            .collect::<Vec<_>>();
+            .permissions
+            .resolve_effective_access(user.id, client.project_id)
+            .await?;
 
         let scopes = parse_scope_list(Some(&code.scope));
         let custom_claims = self
@@ -478,7 +610,8 @@ impl OidcService {
                     "user_id": user.id,
                     "client_id": client.client_id,
                     "scope": code.scope,
-                    "roles": roles,
+                    "roles": access.roles,
+                    "permissions": access.permissions,
                     "grant_type": "authorization_code",
                 }),
             )
@@ -490,7 +623,8 @@ impl OidcService {
                 client,
                 None,
                 &code.scope,
-                roles.clone(),
+                access.roles.clone(),
+                access.permissions.clone(),
                 None,
                 custom_claims.clone(),
             )
@@ -498,8 +632,16 @@ impl OidcService {
 
         let id_token = if scopes.iter().any(|s| s == "openid") {
             Some(
-                self.issue_id_token(&user, client, &scopes, code.nonce.clone(), roles, custom_claims)
-                    .await?,
+                self.issue_id_token(
+                    &user,
+                    client,
+                    &scopes,
+                    code.nonce.clone(),
+                    access.roles,
+                    access.permissions,
+                    custom_claims,
+                )
+                .await?,
             )
         } else {
             None
@@ -598,6 +740,7 @@ impl OidcService {
                 client,
                 None,
                 &scope_str,
+                Vec::new(),
                 Vec::new(),
                 None,
                 custom_claims,
@@ -736,6 +879,7 @@ impl OidcService {
                     "client_id": agent_client.client_id,
                     "scope": delegated_scope_str,
                     "roles": subject_claims.roles,
+                    "permissions": subject_claims.permissions,
                     "grant_type": GRANT_TYPE_TOKEN_EXCHANGE,
                     "act": actor_claim,
                 }),
@@ -749,6 +893,7 @@ impl OidcService {
                 audience,
                 &delegated_scope_str,
                 subject_claims.roles.clone(),
+                subject_claims.permissions.clone(),
                 Some(actor_claim.clone()),
                 custom_claims,
             )
@@ -932,14 +1077,11 @@ impl OidcService {
             ));
         }
 
-        let roles = self
+        let access = self
             .storage
-            .roles
-            .list_user_roles(user.id, Some(client.project_id))
-            .await?
-            .into_iter()
-            .map(|r| r.name)
-            .collect::<Vec<_>>();
+            .permissions
+            .resolve_effective_access(user.id, client.project_id)
+            .await?;
 
         let custom_claims = self
             .wasm
@@ -950,7 +1092,8 @@ impl OidcService {
                     "user_id": user.id,
                     "client_id": client.client_id,
                     "scope": scope_str,
-                    "roles": roles,
+                    "roles": access.roles,
+                    "permissions": access.permissions,
                     "grant_type": "refresh_token",
                 }),
             )
@@ -962,7 +1105,8 @@ impl OidcService {
                 client,
                 None,
                 &scope_str,
-                roles.clone(),
+                access.roles.clone(),
+                access.permissions.clone(),
                 None,
                 custom_claims.clone(),
             )
@@ -970,8 +1114,16 @@ impl OidcService {
 
         let id_token = if effective_scopes.iter().any(|s| s == "openid") {
             Some(
-                self.issue_id_token(&user, client, &effective_scopes, None, roles, custom_claims)
-                    .await?,
+                self.issue_id_token(
+                    &user,
+                    client,
+                    &effective_scopes,
+                    None,
+                    access.roles,
+                    access.permissions,
+                    custom_claims,
+                )
+                .await?,
             )
         } else {
             None
@@ -1083,6 +1235,34 @@ impl OidcService {
             }
         }
 
+        if raw_token.starts_with("kw_pat_") && raw_token.len() >= 18 {
+            let prefix = &raw_token[..15];
+            if let Ok(candidates) = self.storage.pats.list_by_prefix(prefix).await {
+                let now = Utc::now();
+                for pat in candidates {
+                    if pat.revoked_at.is_some()
+                        || pat.expires_at.is_some_and(|exp| exp <= now)
+                    {
+                        continue;
+                    }
+                    if verify_secret(raw_token, &pat.token_hash).unwrap_or(false) {
+                        return Ok(IntrospectResponse {
+                            active: true,
+                            scope: Some(pat.scopes.join(" ")),
+                            client_id: Some(format!("pat:{}", pat.name)),
+                            sub: Some(pat.user_id.to_string()),
+                            iss: Some(issuer),
+                            exp: pat.expires_at.map(|e| e.timestamp()),
+                            iat: Some(pat.created_at.timestamp()),
+                            token_type: Some("pat".to_string()),
+                            org_id: Some(pat.org_id.to_string()),
+                            act: None,
+                        });
+                    }
+                }
+            }
+        }
+
         Ok(IntrospectResponse {
             active: false,
             scope: None,
@@ -1146,6 +1326,38 @@ impl OidcService {
             email: include_email.then_some(user.email),
             email_verified: include_email.then_some(user.email_verified),
             roles: claims.roles,
+            permissions: claims.permissions,
+        })
+    }
+
+    pub async fn userinfo_for_pat(
+        &self,
+        pat: &crate::domain::policy::PersonalAccessToken,
+        user: &crate::domain::user::User,
+    ) -> Result<UserInfoResponse, DomainError> {
+        let include_profile = pat.scopes.iter().any(|s| s == "profile");
+        let include_email = pat.scopes.iter().any(|s| s == "email");
+        let roles: Vec<String> = self
+            .storage
+            .roles
+            .list_user_roles(user.id, None)
+            .await?
+            .into_iter()
+            .map(|r| r.name)
+            .collect();
+        Ok(UserInfoResponse {
+            sub: user.id.to_string(),
+            org_id: user.org_id.to_string(),
+            preferred_username: include_profile.then(|| user.username.clone()),
+            name: if include_profile {
+                user.display_name.clone()
+            } else {
+                None
+            },
+            email: include_email.then(|| user.email.clone()),
+            email_verified: include_email.then_some(user.email_verified),
+            roles,
+            permissions: Vec::new(),
         })
     }
 
@@ -1169,6 +1381,7 @@ impl OidcService {
         audience: Option<&str>,
         scope: &str,
         roles: Vec<String>,
+        permissions: Vec<String>,
         act: Option<ActorClaim>,
         extra: Map<String, Value>,
     ) -> Result<String, DomainError> {
@@ -1186,12 +1399,14 @@ impl OidcService {
             scope: scope.to_string(),
             token_use: "access".to_string(),
             roles,
+            permissions,
             act,
             extra,
         };
         self.keys.sign_jwt(&claims).await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn issue_id_token(
         &self,
         user: &crate::domain::user::User,
@@ -1199,6 +1414,7 @@ impl OidcService {
         scopes: &[String],
         nonce: Option<String>,
         roles: Vec<String>,
+        permissions: Vec<String>,
         extra: Map<String, Value>,
     ) -> Result<String, DomainError> {
         let now = Utc::now();
@@ -1224,6 +1440,7 @@ impl OidcService {
                 None
             },
             roles,
+            permissions,
             extra,
         };
         self.keys.sign_jwt(&claims).await

@@ -284,17 +284,15 @@ pub async fn create_user(
         display_name: req.display_name,
         email_verified: req.email_verified,
         active: true,
+        failed_login_attempts: 0,
+        locked_until: None,
         created_at: now,
         updated_at: now,
     };
 
     let credential = match req.password {
         Some(pwd) => {
-            if pwd.len() < 8 {
-                return Err(ApiError(DomainError::InvalidRequest(
-                    "password must be at least 8 characters".to_string(),
-                )));
-            }
+            core.auth.validate_password_for_org(org_id, &pwd).await?;
             Some(UserCredential {
                 user_id: user.id,
                 password_hash: hash_secret(&pwd)?,
@@ -394,11 +392,9 @@ pub async fn update_user(
     core.storage.users.update(&user).await?;
 
     if let Some(pwd) = req.password {
-        if pwd.len() < 8 {
-            return Err(ApiError(DomainError::InvalidRequest(
-                "password must be at least 8 characters".to_string(),
-            )));
-        }
+        core.auth
+            .validate_password_for_org(user.org_id, &pwd)
+            .await?;
         let cred = UserCredential {
             user_id: user.id,
             password_hash: hash_secret(&pwd)?,
@@ -583,6 +579,7 @@ pub struct CreateClientRequest {
     pub allowed_scopes: Vec<String>,
     #[serde(default)]
     pub grant_types: Vec<String>,
+    pub public_key_pem: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -599,6 +596,7 @@ pub struct UpdateClientRequest {
     pub redirect_uris: Option<Vec<String>>,
     pub allowed_scopes: Option<Vec<String>>,
     pub grant_types: Option<Vec<String>>,
+    pub public_key_pem: Option<String>,
 }
 
 pub async fn create_client(
@@ -662,6 +660,10 @@ pub async fn create_client(
         redirect_uris: req.redirect_uris,
         allowed_scopes,
         grant_types,
+        public_key_pem: req
+            .public_key_pem
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
         created_at: now,
         updated_at: now,
     };
@@ -744,6 +746,10 @@ pub async fn update_client(
     }
     if let Some(grants) = req.grant_types {
         client.grant_types = grants;
+    }
+    if let Some(pem) = req.public_key_pem {
+        let trimmed = pem.trim().to_string();
+        client.public_key_pem = (!trimmed.is_empty()).then_some(trimmed);
     }
     client.updated_at = Utc::now();
     core.storage.clients.update(&client).await?;

@@ -28,6 +28,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool};
 use std::str::FromStr;
 
+mod phase5;
+
 static SQLITE_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations/sqlite");
 
 #[derive(Clone)]
@@ -297,6 +299,8 @@ struct UserRow {
     display_name: Option<String>,
     email_verified: i64,
     active: i64,
+    failed_login_attempts: i64,
+    locked_until: Option<String>,
     created_at: String,
     updated_at: String,
 }
@@ -313,6 +317,8 @@ impl TryFrom<UserRow> for User {
             display_name: r.display_name,
             email_verified: r.email_verified != 0,
             active: r.active != 0,
+            failed_login_attempts: r.failed_login_attempts as i32,
+            locked_until: r.locked_until.as_deref().map(parse_dt).transpose()?,
             created_at: parse_dt(&r.created_at)?,
             updated_at: parse_dt(&r.updated_at)?,
         })
@@ -386,7 +392,7 @@ impl UserRepository for SqliteStorage {
 
     async fn get_by_id(&self, id: UserId) -> Result<Option<User>, DomainError> {
         let row = sqlx::query_as::<_, UserRow>(
-            "SELECT id, org_id, email, username, display_name, email_verified, active, created_at, updated_at
+            "SELECT id, org_id, email, username, display_name, email_verified, active, failed_login_attempts, locked_until, created_at, updated_at
              FROM users WHERE id = ?",
         )
         .bind(id.to_string())
@@ -402,7 +408,7 @@ impl UserRepository for SqliteStorage {
         email: &str,
     ) -> Result<Option<User>, DomainError> {
         let row = sqlx::query_as::<_, UserRow>(
-            "SELECT id, org_id, email, username, display_name, email_verified, active, created_at, updated_at
+            "SELECT id, org_id, email, username, display_name, email_verified, active, failed_login_attempts, locked_until, created_at, updated_at
              FROM users WHERE org_id = ? AND email = ?",
         )
         .bind(org_id.to_string())
@@ -419,7 +425,7 @@ impl UserRepository for SqliteStorage {
         username: &str,
     ) -> Result<Option<User>, DomainError> {
         let row = sqlx::query_as::<_, UserRow>(
-            "SELECT id, org_id, email, username, display_name, email_verified, active, created_at, updated_at
+            "SELECT id, org_id, email, username, display_name, email_verified, active, failed_login_attempts, locked_until, created_at, updated_at
              FROM users WHERE org_id = ? AND username = ?",
         )
         .bind(org_id.to_string())
@@ -432,7 +438,7 @@ impl UserRepository for SqliteStorage {
 
     async fn list_by_org(&self, org_id: OrgId) -> Result<Vec<User>, DomainError> {
         let rows = sqlx::query_as::<_, UserRow>(
-            "SELECT id, org_id, email, username, display_name, email_verified, active, created_at, updated_at
+            "SELECT id, org_id, email, username, display_name, email_verified, active, failed_login_attempts, locked_until, created_at, updated_at
              FROM users WHERE org_id = ? ORDER BY created_at DESC",
         )
         .bind(org_id.to_string())
@@ -492,6 +498,25 @@ impl UserRepository for SqliteStorage {
         .bind(&credential.password_hash)
         .bind(fmt_dt(credential.created_at))
         .bind(fmt_dt(credential.updated_at))
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
+    async fn set_lockout_state(
+        &self,
+        user_id: UserId,
+        failed_attempts: i32,
+        locked_until: Option<DateTime<Utc>>,
+    ) -> Result<(), DomainError> {
+        sqlx::query(
+            "UPDATE users SET failed_login_attempts = ?, locked_until = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(failed_attempts as i64)
+        .bind(locked_until.map(fmt_dt))
+        .bind(fmt_dt(Utc::now()))
+        .bind(user_id.to_string())
         .execute(&self.pool)
         .await
         .map_err(map_sqlx_error)?;
@@ -676,6 +701,7 @@ struct ClientRow {
     redirect_uris: String,
     allowed_scopes: String,
     grant_types: String,
+    public_key_pem: Option<String>,
     created_at: String,
     updated_at: String,
 }
@@ -698,6 +724,7 @@ impl TryFrom<ClientRow> for OAuthClient {
                 .map_err(|e| DomainError::Storage(format!("invalid allowed_scopes json: {e}")))?,
             grant_types: serde_json::from_str(&r.grant_types)
                 .map_err(|e| DomainError::Storage(format!("invalid grant_types json: {e}")))?,
+            public_key_pem: r.public_key_pem,
             created_at: parse_dt(&r.created_at)?,
             updated_at: parse_dt(&r.updated_at)?,
         })
@@ -716,8 +743,8 @@ impl ClientRepository for SqliteStorage {
 
         sqlx::query(
             "INSERT INTO oauth_clients
-             (id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(client.id.to_string())
         .bind(client.org_id.to_string())
@@ -729,6 +756,7 @@ impl ClientRepository for SqliteStorage {
         .bind(redirect_uris)
         .bind(allowed_scopes)
         .bind(grant_types)
+        .bind(&client.public_key_pem)
         .bind(fmt_dt(client.created_at))
         .bind(fmt_dt(client.updated_at))
         .execute(&self.pool)
@@ -739,7 +767,7 @@ impl ClientRepository for SqliteStorage {
 
     async fn get_by_id(&self, id: OAuthClientRecordId) -> Result<Option<OAuthClient>, DomainError> {
         let row = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, created_at, updated_at
              FROM oauth_clients WHERE id = ?",
         )
         .bind(id.to_string())
@@ -751,7 +779,7 @@ impl ClientRepository for SqliteStorage {
 
     async fn get_by_client_id(&self, client_id: &str) -> Result<Option<OAuthClient>, DomainError> {
         let row = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, created_at, updated_at
              FROM oauth_clients WHERE client_id = ?",
         )
         .bind(client_id)
@@ -763,7 +791,7 @@ impl ClientRepository for SqliteStorage {
 
     async fn list_by_project(&self, project_id: ProjectId) -> Result<Vec<OAuthClient>, DomainError> {
         let rows = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, created_at, updated_at
              FROM oauth_clients WHERE project_id = ? ORDER BY created_at DESC",
         )
         .bind(project_id.to_string())
@@ -783,7 +811,7 @@ impl ClientRepository for SqliteStorage {
 
         let res = sqlx::query(
             "UPDATE oauth_clients
-             SET name = ?, client_secret_hash = ?, redirect_uris = ?, allowed_scopes = ?, grant_types = ?, updated_at = ?
+             SET name = ?, client_secret_hash = ?, redirect_uris = ?, allowed_scopes = ?, grant_types = ?, public_key_pem = ?, updated_at = ?
              WHERE id = ?",
         )
         .bind(&client.name)
@@ -791,6 +819,7 @@ impl ClientRepository for SqliteStorage {
         .bind(redirect_uris)
         .bind(allowed_scopes)
         .bind(grant_types)
+        .bind(&client.public_key_pem)
         .bind(fmt_dt(client.updated_at))
         .bind(client.id.to_string())
         .execute(&self.pool)
@@ -1122,6 +1151,18 @@ impl SessionRepository for SqliteStorage {
         Ok(())
     }
 
+    async fn get_by_id(&self, id: SessionId) -> Result<Option<Session>, DomainError> {
+        let row = sqlx::query_as::<_, SessionRow>(
+            "SELECT id, token_hash, user_id, org_id, csrf_token, ip_address, user_agent, expires_at, revoked_at, created_at
+             FROM sessions WHERE id = ?",
+        )
+        .bind(id.to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        row.map(TryInto::try_into).transpose()
+    }
+
     async fn get_by_token_hash(&self, token_hash: &str) -> Result<Option<Session>, DomainError> {
         let row = sqlx::query_as::<_, SessionRow>(
             "SELECT id, token_hash, user_id, org_id, csrf_token, ip_address, user_agent, expires_at, revoked_at, created_at
@@ -1134,6 +1175,24 @@ impl SessionRepository for SqliteStorage {
         row.map(TryInto::try_into).transpose()
     }
 
+    async fn list_active_by_user(
+        &self,
+        user_id: UserId,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Session>, DomainError> {
+        let rows = sqlx::query_as::<_, SessionRow>(
+            "SELECT id, token_hash, user_id, org_id, csrf_token, ip_address, user_agent, expires_at, revoked_at, created_at
+             FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?
+             ORDER BY created_at DESC",
+        )
+        .bind(user_id.to_string())
+        .bind(fmt_dt(now))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        rows.into_iter().map(TryInto::try_into).collect()
+    }
+
     async fn revoke(&self, id: SessionId, revoked_at: DateTime<Utc>) -> Result<bool, DomainError> {
         let res = sqlx::query(
             "UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
@@ -1144,6 +1203,22 @@ impl SessionRepository for SqliteStorage {
         .await
         .map_err(map_sqlx_error)?;
         Ok(res.rows_affected() > 0)
+    }
+
+    async fn revoke_all_for_user(
+        &self,
+        user_id: UserId,
+        revoked_at: DateTime<Utc>,
+    ) -> Result<u64, DomainError> {
+        let res = sqlx::query(
+            "UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+        )
+        .bind(fmt_dt(revoked_at))
+        .bind(user_id.to_string())
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(res.rows_affected())
     }
 }
 

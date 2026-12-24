@@ -2,12 +2,16 @@ use crate::domain::audit::{AuditLogEntry, AuditLogFilter, AuditLogPage};
 use crate::domain::error::DomainError;
 use crate::domain::hook::{HookType, WasmHook};
 use crate::domain::ids::{
-    BackupCodeId, FlowId, OAuthClientRecordId, OrgId, PasskeyRecordId, ProjectId, RefreshTokenId,
-    RoleId, SessionId, TokenFamilyId, UserId, WasmHookId, WebAuthnChallengeId,
+    BackupCodeId, FlowId, GroupId, OAuthClientRecordId, OrgDomainId, OrgId, PasskeyRecordId, PatId,
+    PermissionId, ProjectId, RefreshTokenId, RoleId, SessionId, TokenFamilyId, UserId, WasmHookId,
+    WebAuthnChallengeId,
 };
 use crate::domain::oauth::{AuthorizationCode, OAuthClient, RefreshToken, SigningKeyRecord};
 use crate::domain::org::{Organization, Project};
-use crate::domain::rbac::{Role, UserRole};
+use crate::domain::policy::{OrgDomain, OrgPolicy, PersonalAccessToken};
+use crate::domain::rbac::{
+    EffectiveAccess, Group, GroupMember, GroupRole, Permission, Role, RolePermission, UserRole,
+};
 use crate::domain::session::{AuthFlowRecord, Session};
 use crate::domain::user::{
     User, UserBackupCode, UserCredential, UserPasskey, UserTotp, WebAuthnChallenge,
@@ -58,6 +62,12 @@ pub trait UserRepository: Send + Sync {
     async fn delete(&self, id: UserId) -> Result<bool, DomainError>;
     async fn get_credential(&self, user_id: UserId) -> Result<Option<UserCredential>, DomainError>;
     async fn upsert_credential(&self, credential: &UserCredential) -> Result<(), DomainError>;
+    async fn set_lockout_state(
+        &self,
+        user_id: UserId,
+        failed_attempts: i32,
+        locked_until: Option<DateTime<Utc>>,
+    ) -> Result<(), DomainError>;
 }
 
 #[async_trait]
@@ -131,8 +141,19 @@ pub trait RefreshTokenRepository: Send + Sync {
 #[async_trait]
 pub trait SessionRepository: Send + Sync {
     async fn create(&self, session: &Session) -> Result<(), DomainError>;
+    async fn get_by_id(&self, id: SessionId) -> Result<Option<Session>, DomainError>;
     async fn get_by_token_hash(&self, token_hash: &str) -> Result<Option<Session>, DomainError>;
+    async fn list_active_by_user(
+        &self,
+        user_id: UserId,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Session>, DomainError>;
     async fn revoke(&self, id: SessionId, revoked_at: DateTime<Utc>) -> Result<bool, DomainError>;
+    async fn revoke_all_for_user(
+        &self,
+        user_id: UserId,
+        revoked_at: DateTime<Utc>,
+    ) -> Result<u64, DomainError>;
 }
 
 #[async_trait]
@@ -230,4 +251,83 @@ pub trait AuthFlowRepository: Send + Sync {
 #[async_trait]
 pub trait HealthRepository: Send + Sync {
     async fn ping(&self) -> Result<(), DomainError>;
+}
+
+#[async_trait]
+pub trait PermissionRepository: Send + Sync {
+    async fn create(&self, perm: &Permission) -> Result<(), DomainError>;
+    async fn get_by_id(&self, id: PermissionId) -> Result<Option<Permission>, DomainError>;
+    async fn get_by_name(
+        &self,
+        project_id: ProjectId,
+        name: &str,
+    ) -> Result<Option<Permission>, DomainError>;
+    async fn list_by_project(&self, project_id: ProjectId) -> Result<Vec<Permission>, DomainError>;
+    async fn delete(&self, id: PermissionId) -> Result<bool, DomainError>;
+    async fn attach_to_role(&self, binding: &RolePermission) -> Result<(), DomainError>;
+    async fn detach_from_role(
+        &self,
+        role_id: RoleId,
+        permission_id: PermissionId,
+    ) -> Result<bool, DomainError>;
+    async fn list_role_permissions(&self, role_id: RoleId) -> Result<Vec<Permission>, DomainError>;
+    /// Resolves effective roles (direct user roles + group-inherited roles) and deduplicated permissions for a user in a project.
+    async fn resolve_effective_access(
+        &self,
+        user_id: UserId,
+        project_id: ProjectId,
+    ) -> Result<EffectiveAccess, DomainError>;
+}
+
+#[async_trait]
+pub trait GroupRepository: Send + Sync {
+    async fn create(&self, group: &Group) -> Result<(), DomainError>;
+    async fn get_by_id(&self, id: GroupId) -> Result<Option<Group>, DomainError>;
+    async fn get_by_name(&self, org_id: OrgId, name: &str) -> Result<Option<Group>, DomainError>;
+    async fn list_by_org(&self, org_id: OrgId) -> Result<Vec<Group>, DomainError>;
+    async fn delete(&self, id: GroupId) -> Result<bool, DomainError>;
+    async fn add_member(&self, member: &GroupMember) -> Result<(), DomainError>;
+    async fn remove_member(&self, group_id: GroupId, user_id: UserId) -> Result<bool, DomainError>;
+    async fn list_members(&self, group_id: GroupId) -> Result<Vec<User>, DomainError>;
+    async fn list_user_groups(&self, user_id: UserId) -> Result<Vec<Group>, DomainError>;
+    async fn assign_role(&self, binding: &GroupRole) -> Result<(), DomainError>;
+    async fn revoke_role(&self, group_id: GroupId, role_id: RoleId) -> Result<bool, DomainError>;
+    async fn list_group_roles(&self, group_id: GroupId) -> Result<Vec<Role>, DomainError>;
+}
+
+#[async_trait]
+pub trait OrgPolicyRepository: Send + Sync {
+    async fn get_by_org(&self, org_id: OrgId) -> Result<Option<OrgPolicy>, DomainError>;
+    async fn upsert(&self, policy: &OrgPolicy) -> Result<(), DomainError>;
+}
+
+#[async_trait]
+pub trait OrgDomainRepository: Send + Sync {
+    async fn create(&self, domain: &OrgDomain) -> Result<(), DomainError>;
+    async fn get_by_id(&self, id: OrgDomainId) -> Result<Option<OrgDomain>, DomainError>;
+    async fn get_verified_by_domain(&self, domain: &str) -> Result<Option<OrgDomain>, DomainError>;
+    async fn list_by_org(&self, org_id: OrgId) -> Result<Vec<OrgDomain>, DomainError>;
+    async fn mark_verified(
+        &self,
+        id: OrgDomainId,
+        verified_at: DateTime<Utc>,
+    ) -> Result<bool, DomainError>;
+    async fn delete(&self, id: OrgDomainId) -> Result<bool, DomainError>;
+}
+
+#[async_trait]
+pub trait PatRepository: Send + Sync {
+    async fn create(&self, pat: &PersonalAccessToken) -> Result<(), DomainError>;
+    async fn get_by_id(&self, id: PatId) -> Result<Option<PersonalAccessToken>, DomainError>;
+    async fn list_by_prefix(
+        &self,
+        token_prefix: &str,
+    ) -> Result<Vec<PersonalAccessToken>, DomainError>;
+    async fn list_by_user(&self, user_id: UserId) -> Result<Vec<PersonalAccessToken>, DomainError>;
+    async fn touch_last_used(
+        &self,
+        id: PatId,
+        used_at: DateTime<Utc>,
+    ) -> Result<(), DomainError>;
+    async fn revoke(&self, id: PatId, revoked_at: DateTime<Utc>) -> Result<bool, DomainError>;
 }
