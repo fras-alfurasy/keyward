@@ -34,7 +34,7 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
             type=ref,event=tag
 
       - name: Build and push Keyward image
@@ -100,6 +100,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: keyward-*
           path: dist
           merge-multiple: true
 
