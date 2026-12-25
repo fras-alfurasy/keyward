@@ -22,6 +22,23 @@
     });
   }
 
+  // ---- 0b. Mobile Navbar Drawer Toggle ----
+  const mobileNavBtn = document.getElementById("btn-mobile-nav");
+  const mobileNavDrawer = document.getElementById("mobile-nav-drawer");
+  if (mobileNavBtn && mobileNavDrawer) {
+    mobileNavBtn.addEventListener("click", () => {
+      const willOpen = mobileNavDrawer.classList.contains("hidden");
+      mobileNavDrawer.classList.toggle("hidden", !willOpen);
+      mobileNavBtn.setAttribute("aria-expanded", String(willOpen));
+    });
+    mobileNavDrawer.querySelectorAll("a").forEach((link) => {
+      link.addEventListener("click", () => {
+        mobileNavDrawer.classList.add("hidden");
+        mobileNavBtn.setAttribute("aria-expanded", "false");
+      });
+    });
+  }
+
   // ---- 1. Live Instance Readiness Pill ----
   async function loadLivePill() {
     const pill = document.getElementById("live-status-text");

@@ -39,14 +39,19 @@
     auditCategory: "all",
     userFilterStatus: "all",
     userSearchQuery: "",
+    clientSearchQuery: "",
+    agentSearchQuery: "",
     telemetryTab: "readyz",
     telemetry: {
       readyz: null,
       jwks: null,
       discovery: null,
+      mcp: null,
+      metrics: null,
       readyzLatencyMs: null,
     },
     lastCreatedSecret: "",
+    lastCreatedAgentSecret: "",
     cmdSelectedIdx: 0,
     cmdFiltered: [],
   };
@@ -503,8 +508,32 @@
   }
 
   document.querySelectorAll(".nav-item[data-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    btn.addEventListener("click", () => {
+      switchTab(btn.dataset.tab);
+      closeMobileSidebar();
+    });
   });
+
+  function closeMobileSidebar() {
+    const sb = document.querySelector(".sidebar");
+    const bd = $("mobile-sidebar-backdrop");
+    if (sb) sb.classList.remove("mobile-open");
+    if (bd) bd.classList.add("hidden");
+  }
+
+  if ($("btn-mobile-sidebar")) {
+    $("btn-mobile-sidebar").addEventListener("click", () => {
+      const sb = document.querySelector(".sidebar");
+      const bd = $("mobile-sidebar-backdrop");
+      if (!sb) return;
+      const opening = !sb.classList.contains("mobile-open");
+      sb.classList.toggle("mobile-open", opening);
+      if (bd) bd.classList.toggle("hidden", !opening);
+    });
+  }
+  if ($("mobile-sidebar-backdrop")) {
+    $("mobile-sidebar-backdrop").addEventListener("click", closeMobileSidebar);
+  }
 
   document.querySelectorAll(".topo-node[data-jump]").forEach((node) => {
     node.addEventListener("click", () => switchTab(node.dataset.jump));
@@ -528,13 +557,22 @@
   async function loadPublicTelemetry() {
     const t0 = performance.now();
     try {
-      const [readyz, jwks, discovery] = await Promise.all([
+      const [readyz, jwks, discovery, mcp, metricsText] = await Promise.all([
         api("/readyz", { auth: false }),
         api("/.well-known/jwks.json", { auth: false }),
         api("/.well-known/openid-configuration", { auth: false }),
+        api("/.well-known/oauth-protected-resource", { auth: false }).catch(() => null),
+        fetch("/metrics").then((r) => (r.ok ? r.text() : "")).catch(() => ""),
       ]);
       const latency = Math.max(1, Math.round(performance.now() - t0));
-      state.telemetry = { readyz, jwks, discovery, readyzLatencyMs: latency };
+      state.telemetry = {
+        readyz,
+        jwks,
+        discovery,
+        mcp,
+        metrics: metricsText,
+        readyzLatencyMs: latency,
+      };
 
       const healthy = readyz?.status === "ready";
       $("kpi-health").textContent = healthy ? "Healthy" : "Degraded";
@@ -558,6 +596,10 @@
 
   function renderTelemetryCode() {
     const payload = state.telemetry[state.telemetryTab];
+    if (typeof payload === "string") {
+      $("telemetry-json").textContent = payload || "No metrics recorded yet.";
+      return;
+    }
     $("telemetry-json").textContent = payload
       ? JSON.stringify(payload, null, 2)
       : "No telemetry loaded yet.";
@@ -853,8 +895,14 @@
       $("kpi-footprint-sub").textContent = "Connect Admin Key to load tenants";
     }
 
-    // Topology SVG nodes
+    // Topology SVG nodes & dynamic Hosted Login Portal link
     const activeOrg = state.orgs.find((o) => o.id === state.activeOrgId);
+    const railLogin = $("rail-login-link");
+    if (railLogin) {
+      railLogin.href = activeOrg
+        ? `/login?org_slug=${encodeURIComponent(activeOrg.slug)}`
+        : "/login";
+    }
     $("topo-tenant-badge").textContent = activeOrg
       ? `Scope: ${activeOrg.slug}`
       : "No tenant active";
@@ -2000,7 +2048,20 @@
       return;
     }
 
-    tbody.innerHTML = state.clients
+    const q = (state.clientSearchQuery || "").trim().toLowerCase();
+    const filteredClients = state.clients.filter(
+      (c) =>
+        !q ||
+        String(c.name || "").toLowerCase().includes(q) ||
+        String(c.client_id || "").toLowerCase().includes(q) ||
+        String(c.client_type || "").toLowerCase().includes(q)
+    );
+    if (!filteredClients.length) {
+      tbody.innerHTML = `<tr><td colspan="5" class="empty-state"><strong>No matching OAuth 2.1 clients</strong>Try adjusting your search query.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filteredClients
       .map((c) => {
         const isConf = String(c.client_type || "").toLowerCase() === "confidential";
         const typeBadge = isConf
@@ -2248,7 +2309,17 @@
     if (!state.agents.length) {
       agentsBody.innerHTML = `<tr><td colspan="6" class="empty-state"><strong>No AI agents registered in this organization</strong>Click "+ Register AI Agent" or POST to <code>/oauth2/register</code> (RFC 7591).</td></tr>`;
     } else {
-      agentsBody.innerHTML = state.agents
+      const aq = (state.agentSearchQuery || "").trim().toLowerCase();
+      const filteredAgents = state.agents.filter(
+        (item) =>
+          !aq ||
+          String(item.client?.name || "").toLowerCase().includes(aq) ||
+          String(item.client?.client_id || "").toLowerCase().includes(aq)
+      );
+      if (!filteredAgents.length) {
+        agentsBody.innerHTML = `<tr><td colspan="6" class="empty-state"><strong>No matching AI agents</strong>Try adjusting your search query.</td></tr>`;
+      } else {
+      agentsBody.innerHTML = filteredAgents
         .map((item) => {
           const c = item.client;
           const suspended = Boolean(c.agent_suspended);
@@ -2281,6 +2352,7 @@
           `;
         })
         .join("");
+      }
     }
 
     if (!state.delegations.length) {
@@ -2382,6 +2454,7 @@
             });
             toast(`Registered AI agent "${res.client.name}"`, "success");
             if (res.client_secret) {
+              state.lastCreatedAgentSecret = res.client_secret;
               $("agent-secret-pre").textContent =
                 `client_id:     ${res.client.client_id}\nclient_secret: ${res.client_secret}`;
               $("agent-secret-box").classList.remove("hidden");
@@ -2398,6 +2471,29 @@
 
   if ($("btn-new-agent")) $("btn-new-agent").addEventListener("click", openCreateAgentDrawer);
   if ($("btn-refresh-agents")) $("btn-refresh-agents").addEventListener("click", () => loadOrgScopeData());
+  if ($("btn-copy-agent-secret")) {
+    $("btn-copy-agent-secret").addEventListener("click", () => {
+      if (state.lastCreatedAgentSecret) copyText(state.lastCreatedAgentSecret, "AI agent client secret copied");
+    });
+  }
+  if ($("btn-dismiss-agent-secret")) {
+    $("btn-dismiss-agent-secret").addEventListener("click", () => {
+      state.lastCreatedAgentSecret = "";
+      $("agent-secret-box").classList.add("hidden");
+    });
+  }
+  if ($("clients-search")) {
+    $("clients-search").addEventListener("input", (e) => {
+      state.clientSearchQuery = e.target.value;
+      renderClientsTable();
+    });
+  }
+  if ($("agents-search")) {
+    $("agents-search").addEventListener("input", (e) => {
+      state.agentSearchQuery = e.target.value;
+      renderAgentsTab();
+    });
+  }
 
   // =========================================================================
   // TAB: Audit Logs (Read-Only + Quick Category Filters + Slide-Over Inspector)
@@ -2414,6 +2510,10 @@
         return t.startsWith("user.");
       case "role":
         return t.startsWith("role.");
+      case "agent":
+        return t.startsWith("agent.") || t.includes("token_exchanged") || t.includes("dynamically_registered");
+      case "enterprise":
+        return t.startsWith("ldap.") || t.startsWith("saml.") || t.startsWith("scim.") || t.startsWith("sso.");
       case "wasm":
         return t.startsWith("wasm");
       case "org":
@@ -3927,6 +4027,13 @@
         }
 
         case "delete-ldap": {
+          const d = state.ldapDirs.find((x) => x.id === id);
+          const ok = await confirmDialog({
+            title: `Delete LDAP directory "${d?.name || id}"?`,
+            message: "Bind authentication and periodic directory sync will stop immediately.",
+            confirmText: "Delete Directory",
+          });
+          if (!ok) break;
           await api(`/api/v1/ldap-directories/${id}`, { method: "DELETE" });
           toast("Deleted LDAP directory", "success");
           await loadOrgScopeData();
@@ -3934,6 +4041,13 @@
         }
 
         case "delete-saml-sp": {
+          const sp = state.samlSps.find((x) => x.id === id);
+          const ok = await confirmDialog({
+            title: `Delete SAML Service Provider "${sp?.name || id}"?`,
+            message: "Users will no longer be able to SSO into this SAML 2.0 application.",
+            confirmText: "Delete SAML SP",
+          });
+          if (!ok) break;
           await api(`/api/v1/saml/sps/${id}`, { method: "DELETE" });
           toast("Deleted SAML Service Provider", "success");
           await loadOrgScopeData();
@@ -3941,6 +4055,13 @@
         }
 
         case "delete-saml-idp": {
+          const idp = state.samlIdps.find((x) => x.id === id);
+          const ok = await confirmDialog({
+            title: `Delete external SAML IdP "${idp?.name || id}"?`,
+            message: "Sign-in via this external SAML 2.0 Identity Provider will be removed.",
+            confirmText: "Delete SAML IdP",
+          });
+          if (!ok) break;
           await api(`/api/v1/saml/idps/${id}`, { method: "DELETE" });
           toast("Deleted SAML Identity Provider", "success");
           await loadOrgScopeData();
@@ -3962,6 +4083,7 @@
       { label: "Go to Users", sub: "Navigation", run: () => switchTab("users") },
       { label: "Go to Roles & RBAC", sub: "Navigation", run: () => switchTab("roles") },
       { label: "Go to OAuth 2.1 Clients", sub: "Navigation", run: () => switchTab("clients") },
+      { label: "Go to AI Agents & MCP", sub: "Navigation", run: () => switchTab("agents") },
       { label: "Go to Immutable Audit Logs", sub: "Navigation", run: () => switchTab("audit") },
       { label: "Go to Sandboxed Wasm Hooks", sub: "Navigation", run: () => switchTab("hooks") },
       { label: "Go to Policies & Domains", sub: "Navigation", run: () => switchTab("policies") },
@@ -3981,6 +4103,7 @@
       { label: "Create New RBAC Role", sub: "Action", run: () => openCreateRoleDrawer() },
       { label: "Assign Role to User", sub: "Action", run: () => openAssignRoleDrawer() },
       { label: "Register OAuth 2.1 Client", sub: "Action", run: () => openCreateClientDrawer() },
+      { label: "Register AI Agent (RFC 8693 / MCP)", sub: "Action", run: () => openCreateAgentDrawer() },
       { label: "Upload Sandboxed Wasm Hook", sub: "Action", run: () => openUploadHookDrawer() },
       {
         label: "Toggle Dark / Light Theme",

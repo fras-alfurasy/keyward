@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Keyward — Single-Binary Rust Identity Provider for Modern &amp; AI-Native Platforms</title>
-  <meta name="description" content="High-performance, single-binary, multi-tenant Identity Provider in Rust with OAuth 2.1, OIDC, Passkeys, Wasmtime hooks, Headless Flows, and RFC 8693 AI Agent Delegation." />
+  <title>Keyward — Single-Binary Rust Identity Provider for Enterprise &amp; AI-Native Platforms</title>
+  <meta name="description" content="High-performance, single-binary, multi-tenant Identity Provider in Rust with OAuth 2.1, OIDC, Passkeys, SAML 2.0, LDAP/AD, SCIM 2.0, Cached Wasmtime hooks, and MCP / RFC 8693 AI Agent Delegation." />
   <link rel="icon" type="image/svg+xml" href="/assets/logo.svg" />
   <link rel="stylesheet" href="/assets/landing.css" />
 </head>
@@ -37,10 +37,25 @@
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
           </svg>
         </button>
-        <a href="/docs" class="btn btn-ghost btn-sm">Documentation</a>
-        <a href="/login?org_slug=acme" class="btn btn-primary btn-sm">Live Login Demo</a>
+        <a href="/docs" class="btn btn-ghost btn-sm hide-mobile">Documentation</a>
+        <a href="/login?org_slug=acme" class="btn btn-primary btn-sm">Live Demo</a>
+        <button class="icon-toggle mobile-menu-btn" id="btn-mobile-nav" type="button" aria-label="Toggle navigation menu" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+          </svg>
+        </button>
       </div>
     </div>
+    <nav class="mobile-nav-drawer hidden" id="mobile-nav-drawer" aria-label="Mobile navigation">
+      <a href="#features">Capabilities</a>
+      <a href="#pipeline">Architecture</a>
+      <a href="#developer-dx">Developer DX</a>
+      <a href="#compare">Compare</a>
+      <a href="/docs">Documentation</a>
+      <a href="/docs/docker-integration">Docker &amp; VPS Guide</a>
+      <a href="/admin">Admin Console</a>
+      <a href="/login?org_slug=acme">Live Login Demo</a>
+    </nav>
   </header>
 
   <main>
@@ -57,36 +72,36 @@
             <span class="gradient-text">native Rust speed.</span>
           </h1>
           <p class="hero-sub">
-            Keyward blends Keycloak's OAuth 2.1 &amp; OIDC rigor with Zitadel's B2B multi-tenancy in a
-            single zero-JVM binary — complete with sandboxed Wasmtime hooks, headless login flows,
-            and RFC 8693 AI agent delegation.
+            Keyward blends Keycloak's enterprise rigor (OAuth 2.1, OIDC, SAML 2.0, LDAP/AD, SCIM 2.0) with Zitadel's
+            B2B multi-tenancy in a single zero-JVM Rust binary — complete with cached Wasmtime hooks, AES-256-GCM
+            encryption at rest, and native MCP &amp; RFC 8693 AI agent governance.
           </p>
 
           <!-- One-Click CLI Quickstart Pill -->
           <div class="cli-pill">
             <span class="prompt">$</span>
-            <code id="hero-cli-cmd">make docker-up &amp;&amp; make seed &amp;&amp; make smoke</code>
+            <code id="hero-cli-cmd">make docker-demo   # Boots Postgres + Keyward + NovaShop AI Demo</code>
             <button class="copy-btn" data-copy-target="hero-cli-cmd" type="button">Copy</button>
           </div>
 
           <div class="hero-cta">
             <a href="/docs" class="btn btn-primary">Explore Documentation &rarr;</a>
             <a href="/admin" class="btn btn-ghost">Open Admin Console</a>
-            <a href="/login?org_slug=acme" class="btn btn-ghost">Try Login Demo</a>
+            <a href="/docs/docker-integration" class="btn btn-ghost">Connect Your App</a>
           </div>
 
           <div class="hero-badges">
             <span>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-              Mandatory PKCE S256
+              OAuth 2.1 + SAML 2.0 + LDAP + SCIM 2.0
             </span>
             <span>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-              SQLite Edge &amp; PostgreSQL HA
+              MCP &amp; AI Agent Kill Switch
             </span>
             <span>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-              Zero-Import Wasm Sandbox
+              AES-256-GCM &amp; Prometheus /metrics
             </span>
           </div>
         </div>
@@ -110,14 +125,16 @@
       <div class="standards-strip">
         <span class="standards-label">Standards-Compliant by Construction</span>
         <div class="standards-list">
-          <span class="standard-pill">OAuth 2.1</span>
+          <span class="standard-pill">OAuth 2.1 / PKCE S256</span>
           <span class="standard-pill">OIDC Core 1.0</span>
-          <span class="standard-pill">PKCE S256</span>
-          <span class="standard-pill">RFC 8693 Delegation</span>
+          <span class="standard-pill">MCP (RFC 9728 / 7591)</span>
+          <span class="standard-pill">RFC 8693 / 8707 Agents</span>
+          <span class="standard-pill">SAML 2.0 IdP &amp; SP</span>
+          <span class="standard-pill">LDAP / Active Directory</span>
+          <span class="standard-pill">SCIM 2.0</span>
           <span class="standard-pill">WebAuthn FIDO2</span>
-          <span class="standard-pill">RFC 6238 TOTP</span>
-          <span class="standard-pill">EdDSA / ES256 JWKS</span>
-          <span class="standard-pill">OpenTelemetry OTLP</span>
+          <span class="standard-pill">RFC 8628 Device Flow</span>
+          <span class="standard-pill">AES-256-GCM &amp; OTLP</span>
         </div>
       </div>
 
@@ -191,15 +208,15 @@
             <div class="bento-icon purple">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/><path d="M10.5 7.5 6.5 16.5M13.5 7.5l4 9"/></svg>
             </div>
-            <h3>AI Agent Delegation (RFC 8693)</h3>
+            <h3>MCP &amp; AI Agent Governance</h3>
             <p>
-              Let AI agents act on behalf of humans safely. Tokens keep human <code>sub</code>, embed nested
-              <code>act</code> actor chains, and intersect scopes mathematically to block privilege escalation.
+              Full MCP discovery (RFC 9728), Dynamic Client Registration (RFC 7591), RFC 8707 resource scoping,
+              RFC 8693 nested <code>act</code> chains, user self-revocation, and an instant Admin Kill Switch.
             </p>
             <div class="tag-row">
-              <span class="tag">token-exchange</span>
-              <span class="tag">act Claim</span>
-              <span class="tag">Scope Narrowing</span>
+              <span class="tag">RFC 8693 / 8707</span>
+              <span class="tag">RFC 7591 DCR</span>
+              <span class="tag">Kill Switch</span>
             </div>
           </article>
 
@@ -246,7 +263,55 @@
             <div class="tag-row">
               <span class="tag">config diff</span>
               <span class="tag">config apply</span>
-              <span class="tag">Zero Drift</span>
+              <span class="tag">Boot Bootstrap</span>
+            </div>
+          </article>
+
+          <article class="bento-card">
+            <div class="bento-icon purple">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            </div>
+            <h3>SAML 2.0, LDAP/AD &amp; SCIM 2.0</h3>
+            <p>
+              Pure-Rust SAML 2.0 IdP &amp; SP (RSA-SHA256 XML-DSig + X.509 rotation), LDAP/AD bind &amp; periodic sync,
+              Social/OIDC SSO brokering, and RFC 7643/7644 SCIM 2.0 directory provisioning.
+            </p>
+            <div class="tag-row">
+              <span class="tag">SAML 2.0</span>
+              <span class="tag">LDAP / AD</span>
+              <span class="tag">SCIM 2.0</span>
+            </div>
+          </article>
+
+          <article class="bento-card">
+            <div class="bento-icon cyan">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            </div>
+            <h3>Self-Service, RBAC &amp; Webhooks</h3>
+            <p>
+              Fine-grained RBAC Permissions &amp; Groups, Verified Domains &amp; Branding, Magic Links &amp; 6-digit OTP,
+              Org Invitations, SMTP + Dev Outbox, and HMAC-SHA256 signed outbound webhooks.
+            </p>
+            <div class="tag-row">
+              <span class="tag">RBAC &amp; Groups</span>
+              <span class="tag">Magic Links</span>
+              <span class="tag">HMAC Webhooks</span>
+            </div>
+          </article>
+
+          <article class="bento-card">
+            <div class="bento-icon green">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            </div>
+            <h3>Horizontally Scalable &amp; Hardened</h3>
+            <p>
+              Non-blocking Argon2id worker pool, compiled Wasm module cache, multi-replica signing key auto-sync,
+              AES-256-GCM encryption at rest, expired-row reaper, and native Prometheus <code>/metrics</code>.
+            </p>
+            <div class="tag-row">
+              <span class="tag">AES-256-GCM</span>
+              <span class="tag">Multi-Replica</span>
+              <span class="tag">/metrics</span>
             </div>
           </article>
         </div>
@@ -342,15 +407,36 @@
           <div class="code-tabs">
             <div class="code-tab-list">
               <div class="code-dots" aria-hidden="true"><span class="d1"></span><span class="d2"></span><span class="d3"></span></div>
-              <button class="code-tab active" data-panel="gitops" type="button">Declarative GitOps</button>
-              <button class="code-tab" data-panel="agent" type="button">RFC 8693 AI Delegation</button>
+              <button class="code-tab active" data-panel="docker" type="button">Docker Embed</button>
+              <button class="code-tab" data-panel="gitops" type="button">Declarative GitOps</button>
+              <button class="code-tab" data-panel="agent" type="button">MCP &amp; AI Delegation</button>
               <button class="code-tab" data-panel="wasm" type="button">Wasmtime Claim Hook</button>
               <button class="code-tab" data-panel="flow" type="button">Headless Auth Flow</button>
             </div>
             <a href="/docs" class="btn btn-ghost btn-sm">Full Documentation &rarr;</a>
           </div>
 
-          <div class="code-panel" id="panel-gitops">
+          <div class="code-panel" id="panel-docker">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+              <span class="muted mono" style="font-size:12px;">docker-compose.yml &bull; Zero-Manual-Setup Project Integration</span>
+              <button class="copy-btn" data-copy-target="code-docker" type="button">Copy</button>
+            </div>
+            <pre id="code-docker" data-lang="yaml">services:
+  keyward:
+    build: .
+    ports: ["8080:8080"]
+    volumes:
+      - ./keyward-shop.yaml:/app/bootstrap/identity.yaml:ro
+    environment:
+      KEYWARD_DATABASE_URL: postgres://keyward:secret@postgres:5432/keyward
+      KEYWARD_ISSUER_URL: http://localhost:8080
+      KEYWARD_ROOT_MODE: login                       # "landing" on VPS, "login" in apps
+      KEYWARD_BOOTSTRAP_CONFIG: /app/bootstrap/identity.yaml
+      KEYWARD_ENCRYPTION_KEY: ${KEYWARD_ENCRYPTION_KEY}
+      KEYWARD_CORS_ORIGINS: http://localhost:3000</pre>
+          </div>
+
+          <div class="code-panel hidden" id="panel-gitops">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
               <span class="muted mono" style="font-size:12px;">config/seed-identity.yaml &bull; keyward config apply</span>
               <button class="copy-btn" data-copy-target="code-gitops" type="button">Copy</button>
@@ -478,14 +564,20 @@ POST /api/v1/flows/{flow_id}/submit
                 <td class="muted-cell">Embedded JS (Goja) Actions</td>
               </tr>
               <tr>
-                <td>AI Agent Delegation (RFC 8693)</td>
-                <td class="highlight"><span class="check">&#10003;</span> Built-in <code>act</code> chains + strict scope narrowing</td>
+                <td>MCP &amp; AI Agent Governance</td>
+                <td class="highlight"><span class="check">&#10003;</span> RFC 8693 <code>act</code> + RFC 7591 DCR + RFC 8707/9728 + Instant Kill Switch</td>
                 <td class="muted-cell">Preview / complex policy config</td>
                 <td class="muted-cell">Not built-in for agent chains</td>
               </tr>
               <tr>
-                <td>Declarative GitOps CLI</td>
-                <td class="highlight"><span class="check">&#10003;</span> Native <code>config diff</code> &amp; <code>config apply</code></td>
+                <td>Enterprise Federation</td>
+                <td class="highlight"><span class="check">&#10003;</span> Pure-Rust SAML 2.0 IdP/SP, LDAP/AD sync, SCIM 2.0 &amp; Social SSO</td>
+                <td class="muted-cell">Full SAML/LDAP (heavy JVM)</td>
+                <td class="muted-cell">SAML &amp; LDAP limited / external</td>
+              </tr>
+              <tr>
+                <td>Declarative GitOps &amp; Docker Boot</td>
+                <td class="highlight"><span class="check">&#10003;</span> Native <code>config diff</code>/<code>apply</code> + <code>KEYWARD_BOOTSTRAP_CONFIG</code></td>
                 <td class="muted-cell">External Terraform / realm JSON</td>
                 <td class="muted-cell">External Terraform provider</td>
               </tr>
@@ -500,14 +592,14 @@ POST /api/v1/flows/{flow_id}/submit
       <div class="container">
         <div class="cta-banner">
           <div>
-            <h2>Explore this live Keyward instance right now.</h2>
+            <h2>Try Keyward &amp; the NovaShop AI E-Commerce Demo live.</h2>
             <p>
-              Read the interactive developer documentation, seed demo tenants with <code>make seed</code>,
-              sign in as <code>alice@acme.test</code>, or inspect live topology in the Admin Console.
+              Launch PostgreSQL, Keyward, and the full NovaShop storefront + AI Shopping Assistant with
+              <code>make docker-demo</code>, or inspect this running instance right now in the Admin Console.
             </p>
           </div>
           <div style="display:flex; flex-wrap:wrap; gap:10px;">
-            <a href="/docs" class="btn btn-primary">Open Full Documentation &rarr;</a>
+            <a href="/docs/docker-integration" class="btn btn-primary">Connect Your Project &rarr;</a>
             <a href="/admin" class="btn btn-ghost">Admin Console</a>
             <a href="/login?org_slug=acme" class="btn btn-ghost">Launch Login Demo</a>
           </div>
@@ -523,12 +615,14 @@ POST /api/v1/flows/{flow_id}/submit
         <span>Keyward Identity Provider</span>
       </div>
       <div class="footer-links">
-        <a href="/docs">Documentation</a>
-        <a href="/docs/rbac-roles">RBAC Guide</a>
-        <a href="/login?org_slug=acme">Login UI</a>
+        <a href="/docs">Docs</a>
+        <a href="/docs/docker-integration">Docker Guide</a>
+        <a href="/docs/agent-delegation">AI &amp; MCP</a>
         <a href="/admin">Admin Console</a>
-        <a href="/.well-known/openid-configuration">OIDC Discovery</a>
+        <a href="/.well-known/openid-configuration">OIDC</a>
+        <a href="/.well-known/oauth-protected-resource">MCP Metadata</a>
         <a href="/.well-known/jwks.json">JWKS</a>
+        <a href="/metrics">Metrics</a>
         <a href="/readyz">Readiness</a>
         <a href="https://github.com/fras-alfurasy/keyward" target="_blank" rel="noreferrer">GitHub</a>
       </div>

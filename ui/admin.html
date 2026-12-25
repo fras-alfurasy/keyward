@@ -152,7 +152,7 @@
       </button>
 
       <div class="rail-footer">
-        <a href="/login?org_slug=acme" class="rail-link" target="_blank" rel="noopener">
+        <a href="/login?org_slug=acme" id="rail-login-link" class="rail-link" target="_blank" rel="noopener">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
             <polyline points="10 17 15 12 10 7" />
@@ -183,6 +183,14 @@
       <!-- Sticky Topbar -->
       <header class="topbar">
         <div class="topbar-left">
+          <button class="icon-btn mobile-rail-trigger" id="btn-mobile-sidebar" type="button" data-tooltip="Open navigation menu" aria-label="Open navigation menu">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="3" y1="6" x2="21" y2="6" />
+              <line x1="3" y1="12" x2="21" y2="12" />
+              <line x1="3" y1="18" x2="21" y2="18" />
+            </svg>
+          </button>
+
           <button class="icon-btn hidden" id="btn-expand-rail" type="button" data-tooltip="Expand sidebar" aria-label="Expand sidebar">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <rect x="3" y="3" width="18" height="18" rx="2" />
@@ -466,6 +474,8 @@
                   <button class="sub-tab active" type="button" data-telemetry="readyz">/readyz</button>
                   <button class="sub-tab" type="button" data-telemetry="jwks">JWKS Keyring</button>
                   <button class="sub-tab" type="button" data-telemetry="discovery">OIDC Discovery</button>
+                  <button class="sub-tab" type="button" data-telemetry="mcp">MCP Metadata</button>
+                  <button class="sub-tab" type="button" data-telemetry="metrics">Prometheus /metrics</button>
                 </div>
               </div>
               <button class="btn btn-secondary btn-sm" id="btn-copy-telemetry" type="button">
@@ -734,7 +744,10 @@
           <div class="panel">
             <div class="panel-head">
               <h2>Registered Applications</h2>
-              <span class="badge" id="clients-total-badge">0 clients</span>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <input type="search" id="clients-search" placeholder="Filter clients…" style="width:200px;" autocomplete="off" />
+                <span class="badge" id="clients-total-badge">0 clients</span>
+              </div>
             </div>
             <div class="panel-body flush">
               <div class="table-wrap">
@@ -770,38 +783,65 @@
 
           <div class="kpi-grid" style="margin-bottom:20px;">
             <div class="kpi-card">
-              <div class="kpi-top"><span class="kpi-label">Registered AI Agents</span><span class="badge purple">MCP / RFC 8693</span></div>
-              <div class="kpi-value" id="kpi-agents-total">0</div>
-              <div class="kpi-sub">Scoped agent clients in active org</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-top"><span class="kpi-label">Active Delegations</span><span class="badge ok">Live</span></div>
-              <div class="kpi-value" id="kpi-delegations-active">0</div>
-              <div class="kpi-sub">Human-authorized agent tokens currently valid</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-top"><span class="kpi-label">Suspended (Kill Switch)</span><span class="badge danger">Blocked</span></div>
-              <div class="kpi-value" id="kpi-agents-suspended">0</div>
-              <div class="kpi-sub">Blocked at token exchange &amp; introspection</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-top"><span class="kpi-label">MCP Discovery</span><span class="badge">RFC 9728 / 7591</span></div>
-              <div class="kpi-value" style="font-size:13px;font-family:var(--mono);line-height:1.6;">
-                /.well-known/oauth-protected-resource<br/>/oauth2/register
+              <div class="kpi-top">
+                <span class="kpi-title">Registered AI Agents</span>
+                <span class="kpi-icon violet">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/></svg>
+                </span>
               </div>
-              <div class="kpi-sub">Ready for MCP servers &amp; autonomous agents</div>
+              <div class="kpi-body"><div class="kpi-val" id="kpi-agents-total">0</div></div>
+              <div class="kpi-foot">MCP &amp; RFC 8693 agent clients in active org</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-title">Active Delegations</span>
+                <span class="kpi-icon ok">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                </span>
+              </div>
+              <div class="kpi-body"><div class="kpi-val" id="kpi-delegations-active">0</div></div>
+              <div class="kpi-foot">Human-authorized agent tokens currently valid</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-title">Suspended (Kill Switch)</span>
+                <span class="kpi-icon danger">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+                </span>
+              </div>
+              <div class="kpi-body"><div class="kpi-val" id="kpi-agents-suspended">0</div></div>
+              <div class="kpi-foot">Blocked at token exchange &amp; introspection</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-title">MCP Discovery</span>
+                <span class="kpi-icon blue">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/></svg>
+                </span>
+              </div>
+              <div class="kpi-body"><div class="kpi-val sm-mono">RFC 9728 / 7591</div></div>
+              <div class="kpi-foot"><code>/.well-known/oauth-protected-resource</code> · <code>/oauth2/register</code></div>
             </div>
           </div>
 
-          <div class="secret-reveal hidden" id="agent-secret-box">
-            <strong>Copy AI Agent Client Secret Now (shown once)</strong>
-            <pre id="agent-secret-pre"></pre>
+          <div class="secret-callout hidden" id="agent-secret-box">
+            <div class="secret-callout-head">
+              <span>One-Time AI Agent Client Secret — Copy now, this will not be shown again</span>
+              <div class="header-actions">
+                <button class="btn btn-secondary btn-sm" id="btn-copy-agent-secret" type="button">Copy Secret</button>
+                <button class="btn btn-secondary btn-sm" id="btn-dismiss-agent-secret" type="button">Dismiss</button>
+              </div>
+            </div>
+            <pre class="code-box" id="agent-secret-pre"></pre>
           </div>
 
           <div class="panel" style="margin-bottom:20px;">
             <div class="panel-head">
               <h2>Registered AI Agents &amp; Kill Switch</h2>
-              <span class="badge" id="agents-total-badge">0 agents</span>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <input type="search" id="agents-search" placeholder="Filter agents…" style="width:200px;" autocomplete="off" />
+                <span class="badge" id="agents-total-badge">0 agents</span>
+              </div>
             </div>
             <div class="panel-body flush">
               <div class="table-wrap">
@@ -868,6 +908,8 @@
                 <button class="chip-btn" type="button" data-audit-cat="oauth">OAuth &amp; Tokens</button>
                 <button class="chip-btn" type="button" data-audit-cat="user">Users</button>
                 <button class="chip-btn" type="button" data-audit-cat="role">RBAC</button>
+                <button class="chip-btn" type="button" data-audit-cat="agent">AI Agents</button>
+                <button class="chip-btn" type="button" data-audit-cat="enterprise">LDAP / SAML</button>
                 <button class="chip-btn" type="button" data-audit-cat="wasm">Wasm</button>
                 <button class="chip-btn" type="button" data-audit-cat="org">Orgs</button>
               </div>
@@ -1355,6 +1397,7 @@
   <div class="tooltip-bubble" id="tooltip-bubble" role="tooltip"></div>
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
+  <div class="mobile-sidebar-backdrop hidden" id="mobile-sidebar-backdrop"></div>
   <script src="/assets/admin.js"></script>
 </body>
 </html>
