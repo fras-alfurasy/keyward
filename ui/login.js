@@ -755,6 +755,7 @@
       if (oauth.nonce) p.set("nonce", oauth.nonce);
       if (oauth.code_challenge) p.set("code_challenge", oauth.code_challenge);
       if (oauth.code_challenge_method) p.set("code_challenge_method", oauth.code_challenge_method);
+      if (oauth.resource) p.set("resource", oauth.resource);
       window.location.assign(`/oauth2/authorize?${p.toString()}`);
       return;
     }
@@ -772,6 +773,7 @@
       2
     );
     showStep("complete");
+    refreshPasskeys();
     refreshTotpStatus();
     refreshActiveSessions();
     refreshConnectedAgents();
@@ -922,6 +924,7 @@
     showAlert("Signed in via External SSO! Your session cookie is active.", "success");
     if (initialOrg) applyOrgDiscovery(initialOrg);
     showStep("complete");
+    refreshPasskeys();
     refreshTotpStatus();
     refreshActiveSessions();
     refreshConnectedAgents();

@@ -37,6 +37,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 COPY --from=builder /usr/local/bin/keyward /usr/local/bin/keyward
+RUN chown -R keyward:keyward /app
 
 USER keyward
 
