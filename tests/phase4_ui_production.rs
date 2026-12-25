@@ -21,6 +21,7 @@ async fn setup_app(rate_limit: RateLimitConfig) -> Router {
     cfg.database_url = "sqlite::memory:".to_string();
     cfg.issuer_url = Url::parse("https://idp.acme.test").unwrap();
     cfg.admin_api_key = Some(ADMIN_KEY.to_string());
+    cfg.trust_proxy_headers = true;
     cfg.rate_limit = rate_limit;
 
     let sqlite = Arc::new(

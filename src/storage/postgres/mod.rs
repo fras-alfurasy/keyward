@@ -44,8 +44,15 @@ pub struct PostgresStorage {
 
 impl PostgresStorage {
     pub async fn connect_and_migrate(database_url: &str) -> Result<Self> {
+        Self::connect_and_migrate_with_max_connections(database_url, 16).await
+    }
+
+    pub async fn connect_and_migrate_with_max_connections(
+        database_url: &str,
+        max_connections: u32,
+    ) -> Result<Self> {
         let pool = PgPoolOptions::new()
-            .max_connections(16)
+            .max_connections(max_connections.clamp(1, 256))
             .connect(database_url)
             .await
             .context("failed to connect to PostgreSQL database")?;

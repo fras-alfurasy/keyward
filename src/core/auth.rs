@@ -1,7 +1,7 @@
 use crate::config::AppConfig;
 use crate::core::audit::AuditService;
 use crate::core::crypto::{
-    constant_time_eq, generate_random_token, hash_secret, sha256_b64url, verify_secret,
+    constant_time_eq, generate_random_token, hash_secret_async, sha256_b64url, verify_secret_async,
 };
 use crate::core::telemetry::KeywardMetrics;
 use crate::core::wasm::WasmRunner;
@@ -161,7 +161,7 @@ impl AuthService {
         };
 
         let Some(user) = user else {
-            let _ = hash_secret("dummy-timing-equalizer");
+            let _ = hash_secret_async("dummy-timing-equalizer".to_string()).await;
             self.metrics.record_login_attempt("password", "failed");
             self.audit
                 .record(
@@ -226,7 +226,7 @@ impl AuthService {
             .await?
             .ok_or_else(|| DomainError::Unauthorized("invalid credentials".to_string()))?;
 
-        if !verify_secret(password, &cred.password_hash)? {
+        if !verify_secret_async(password.to_string(), cred.password_hash.clone()).await? {
             self.metrics.record_login_attempt("password", "failed");
             let policy = self.get_org_policy(user.org_id).await?;
             let next_attempts = user.failed_login_attempts.saturating_add(1);
@@ -519,7 +519,7 @@ impl AuthService {
                     continue;
                 }
             }
-            if verify_secret(raw_pat, &pat.token_hash)? {
+            if verify_secret_async(raw_pat.to_string(), pat.token_hash.clone()).await? {
                 let user = self
                     .storage
                     .users

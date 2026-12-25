@@ -104,7 +104,7 @@ pub async fn create_ldap_directory(
         server_url: req.server_url.trim().to_string(),
         start_tls: req.start_tls,
         bind_dn: req.bind_dn.trim().to_string(),
-        bind_password: req.bind_password,
+        bind_password: core.cipher.encrypt(&req.bind_password)?,
         base_dn: req.base_dn.trim().to_string(),
         user_filter: req.user_filter,
         group_filter: req.group_filter.filter(|s| !s.trim().is_empty()),

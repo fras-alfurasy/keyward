@@ -1,4 +1,5 @@
 use crate::core::audit::AuditService;
+use crate::core::crypto::SecretCipher;
 use crate::domain::error::DomainError;
 use crate::domain::ids::{LdapDirectoryId, OrgId};
 use crate::domain::user::User;
@@ -28,6 +29,8 @@ pub struct LdapService {
     storage: Storage,
     #[cfg_attr(not(feature = "ldap"), allow(dead_code))]
     audit: AuditService,
+    #[cfg_attr(not(feature = "ldap"), allow(dead_code))]
+    cipher: SecretCipher,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -64,8 +67,12 @@ pub fn escape_ldap_filter(input: &str) -> String {
 }
 
 impl LdapService {
-    pub fn new(storage: Storage, audit: AuditService) -> Self {
-        Self { storage, audit }
+    pub fn new(storage: Storage, audit: AuditService, cipher: SecretCipher) -> Self {
+        Self {
+            storage,
+            audit,
+            cipher,
+        }
     }
 
     pub fn is_enabled_in_build() -> bool {
@@ -97,8 +104,9 @@ impl LdapService {
             .ok_or_else(|| DomainError::NotFound(format!("LDAP directory '{dir_id}' not found")))?;
 
         let mut ldap = Self::connect(&dir).await?;
+        let bind_password = self.cipher.decrypt(&dir.bind_password)?;
         let res = ldap
-            .simple_bind(&dir.bind_dn, &dir.bind_password)
+            .simple_bind(&dir.bind_dn, &bind_password)
             .await
             .map_err(|e| DomainError::Unauthorized(format!("LDAP service bind failed: {e}")))?;
         if res.rc != 0 {
@@ -154,7 +162,10 @@ impl LdapService {
                 tracing::warn!(directory_id = %dir.id, server = %dir.server_url, "failed to reach LDAP server during bind-auth");
                 continue;
             };
-            let Ok(bind_res) = ldap.simple_bind(&dir.bind_dn, &dir.bind_password).await else {
+            let Ok(bind_password) = self.cipher.decrypt(&dir.bind_password) else {
+                continue;
+            };
+            let Ok(bind_res) = ldap.simple_bind(&dir.bind_dn, &bind_password).await else {
                 continue;
             };
             if bind_res.rc != 0 {
@@ -305,8 +316,9 @@ impl LdapService {
             .ok_or_else(|| DomainError::NotFound(format!("LDAP directory '{dir_id}' not found")))?;
 
         let mut ldap = Self::connect(&dir).await?;
+        let bind_password = self.cipher.decrypt(&dir.bind_password)?;
         let bind = ldap
-            .simple_bind(&dir.bind_dn, &dir.bind_password)
+            .simple_bind(&dir.bind_dn, &bind_password)
             .await
             .map_err(|e| DomainError::Unauthorized(format!("LDAP bind failed: {e}")))?;
         if bind.rc != 0 {

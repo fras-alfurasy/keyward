@@ -1,6 +1,6 @@
 use crate::config::AppConfig;
 use crate::core::audit::AuditService;
-use crate::core::crypto::{generate_random_token, sha256_b64url};
+use crate::core::crypto::{generate_random_token, sha256_b64url, SecretCipher};
 use crate::domain::audit::AuditLogEntry;
 use crate::domain::error::DomainError;
 use crate::domain::oauth::{SigningAlgorithm, SigningKeyRecord};
@@ -39,6 +39,7 @@ struct KeyRing {
 pub struct KeyManager {
     repo: Arc<dyn SigningKeyRepository>,
     audit: AuditService,
+    cipher: SecretCipher,
     default_algorithm: SigningAlgorithm,
     ring: RwLock<KeyRing>,
 }
@@ -48,6 +49,7 @@ impl KeyManager {
         config: &AppConfig,
         repo: Arc<dyn SigningKeyRepository>,
         audit: AuditService,
+        cipher: SecretCipher,
     ) -> Result<Self> {
         let mut records = repo.list_all().await?;
 
@@ -64,12 +66,16 @@ impl KeyManager {
             let already_exists = records.iter().any(|r| r.kid == configured_record.kid);
             if !already_exists {
                 repo.retire_all_active(Utc::now()).await?;
-                repo.create(&configured_record).await?;
+                let mut to_store = configured_record.clone();
+                to_store.private_key_pem = cipher.encrypt(&to_store.private_key_pem)?;
+                repo.create(&to_store).await?;
                 records = repo.list_all().await?;
             }
         } else if !records.iter().any(|r| r.active) {
             let generated = generate_key_record(config.signing_algorithm)?;
-            repo.create(&generated).await?;
+            let mut to_store = generated.clone();
+            to_store.private_key_pem = cipher.encrypt(&to_store.private_key_pem)?;
+            repo.create(&to_store).await?;
             audit
                 .record(AuditLogEntry::new(
                     None,
@@ -81,36 +87,66 @@ impl KeyManager {
                     }),
                 ))
                 .await;
-            records.push(generated);
+            records.push(to_store);
         }
 
-        let ring = build_keyring(records)?;
+        let ring = build_keyring(records, &cipher)?;
 
         Ok(Self {
             repo,
             audit,
+            cipher,
             default_algorithm: config.signing_algorithm,
             ring: RwLock::new(ring),
         })
     }
 
+    /// Reload all signing keys from the database so multi-replica deployments stay
+    /// synchronized immediately after a key rotation on another instance.
+    pub async fn reload_from_storage(&self) -> Result<(), DomainError> {
+        let all_records = self.repo.list_all().await?;
+        if all_records.is_empty() {
+            return Ok(());
+        }
+        let new_ring = build_keyring(all_records, &self.cipher)
+            .map_err(|e| DomainError::Crypto(format!("failed to reload keyring: {e}")))?;
+        let mut guard = self.ring.write().await;
+        *guard = new_ring;
+        Ok(())
+    }
+
+    /// Spawn a background task that periodically syncs the signing keyring from storage
+    /// for zero-downtime multi-replica key rotation.
+    pub fn spawn_sync_loop(self: &Arc<Self>, interval_secs: u64) {
+        if interval_secs == 0 {
+            return;
+        }
+        let keys = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut ticker =
+                tokio::time::interval(std::time::Duration::from_secs(interval_secs.max(5)));
+            ticker.tick().await; // skip immediate first tick
+            loop {
+                ticker.tick().await;
+                if let Err(err) = keys.reload_from_storage().await {
+                    tracing::warn!(error = %err, "periodic signing key sync failed");
+                }
+            }
+        });
+    }
+
     /// Generate a new active signing key and retire previously active keys while keeping
     /// their public JWKs available for verification until tokens expire.
     pub async fn rotate_key(&self) -> Result<String, DomainError> {
-        let new_record = generate_key_record(self.default_algorithm)?;
+        let mut new_record = generate_key_record(self.default_algorithm)?;
         let new_kid = new_record.kid.clone();
         let now = Utc::now();
 
+        new_record.private_key_pem = self.cipher.encrypt(&new_record.private_key_pem)?;
         self.repo.retire_all_active(now).await?;
         self.repo.create(&new_record).await?;
 
-        let all_records = self.repo.list_all().await?;
-        let new_ring = build_keyring(all_records)
-            .map_err(|e| DomainError::Crypto(format!("failed to reload keyring: {e}")))?;
-
-        let mut guard = self.ring.write().await;
-        *guard = new_ring;
-        drop(guard);
+        self.reload_from_storage().await?;
 
         self.audit
             .record(AuditLogEntry::new(
@@ -155,7 +191,7 @@ impl KeyManager {
     pub async fn public_jwks(&self) -> serde_json::Value {
         let guard = self.ring.read().await;
         let mut keys: Vec<&LoadedKey> = guard.keys.values().collect();
-        keys.sort_by(|a, b| b.record.created_at.cmp(&a.record.created_at));
+        keys.sort_by_key(|a| std::cmp::Reverse(a.record.created_at));
         let jwks: Vec<serde_json::Value> = keys.into_iter().map(|k| k.record.public_jwk.clone()).collect();
         json!({ "keys": jwks })
     }
@@ -186,6 +222,12 @@ impl KeyManager {
             .kid
             .ok_or_else(|| DomainError::Unauthorized("missing kid in JWT header".to_string()))?;
 
+        let has_kid = { self.ring.read().await.keys.contains_key(&kid) };
+        if !has_kid {
+            // Multi-replica consistency: refresh keyring once from DB if rotated on another node
+            let _ = self.reload_from_storage().await;
+        }
+
         let guard = self.ring.read().await;
         let loaded = guard
             .keys
@@ -210,11 +252,14 @@ impl KeyManager {
     }
 }
 
-fn build_keyring(records: Vec<SigningKeyRecord>) -> Result<KeyRing> {
+fn build_keyring(records: Vec<SigningKeyRecord>, cipher: &SecretCipher) -> Result<KeyRing> {
     let mut keys = HashMap::new();
     let mut active_kid = None;
 
-    for record in records {
+    for mut record in records {
+        record.private_key_pem = cipher
+            .decrypt(&record.private_key_pem)
+            .context("failed to decrypt signing key private_key_pem")?;
         let loaded = compile_loaded_key(record)?;
         if loaded.record.active && active_kid.is_none() {
             active_kid = Some(loaded.record.kid.clone());

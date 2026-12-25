@@ -3,9 +3,9 @@ use crate::domain::error::DomainError;
 use crate::domain::ids::{AgentDelegationId, OrgId, UserId};
 use crate::domain::oauth::AgentDelegation;
 use crate::storage::map_sqlx_error;
-use crate::storage::traits::AgentDelegationRepository;
+use crate::storage::traits::{AgentDelegationRepository, MaintenanceRepository, PurgeReport};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use sqlx::FromRow;
 use uuid::Uuid;
 
@@ -185,5 +185,82 @@ impl AgentDelegationRepository for PostgresStorage {
         .await
         .map_err(map_sqlx_error)?;
         Ok(res.rows_affected())
+    }
+}
+
+#[async_trait]
+impl MaintenanceRepository for PostgresStorage {
+    async fn purge_expired(&self, now: DateTime<Utc>) -> Result<PurgeReport, DomainError> {
+        let outbox_cutoff = now - Duration::hours(24);
+
+        let sessions = sqlx::query("DELETE FROM sessions WHERE expires_at <= $1")
+            .bind(now)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+        let authorization_codes =
+            sqlx::query("DELETE FROM authorization_codes WHERE expires_at <= $1")
+                .bind(now)
+                .execute(&self.pool)
+                .await
+                .map_err(map_sqlx_error)?
+                .rows_affected();
+        let refresh_tokens = sqlx::query("DELETE FROM refresh_tokens WHERE expires_at <= $1")
+            .bind(now)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+        let auth_flows = sqlx::query("DELETE FROM auth_flows WHERE expires_at <= $1")
+            .bind(now)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+        let verification_tokens =
+            sqlx::query("DELETE FROM verification_tokens WHERE expires_at <= $1")
+                .bind(now)
+                .execute(&self.pool)
+                .await
+                .map_err(map_sqlx_error)?
+                .rows_affected();
+        let sso_auth_states = sqlx::query("DELETE FROM sso_auth_states WHERE expires_at <= $1")
+            .bind(now)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+        let device_codes = sqlx::query("DELETE FROM device_codes WHERE expires_at <= $1")
+            .bind(now)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+        let agent_delegations =
+            sqlx::query("DELETE FROM agent_delegations WHERE expires_at <= $1")
+                .bind(now)
+                .execute(&self.pool)
+                .await
+                .map_err(map_sqlx_error)?
+                .rows_affected();
+        let outbox_messages = sqlx::query("DELETE FROM dev_outbox WHERE created_at <= $1")
+            .bind(outbox_cutoff)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+
+        Ok(PurgeReport {
+            sessions,
+            authorization_codes,
+            refresh_tokens,
+            auth_flows,
+            verification_tokens,
+            sso_auth_states,
+            device_codes,
+            agent_delegations,
+            outbox_messages,
+        })
     }
 }

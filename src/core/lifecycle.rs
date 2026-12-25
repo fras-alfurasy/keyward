@@ -1,7 +1,9 @@
 use crate::config::AppConfig;
 use crate::core::audit::AuditService;
 use crate::core::auth::{AuthService, LoginContext, LoginOutput};
-use crate::core::crypto::{constant_time_eq, generate_random_token, hash_secret, sha256_b64url};
+use crate::core::crypto::{
+    constant_time_eq, generate_random_token, hash_secret_async, sha256_b64url,
+};
 use crate::core::notifier::NotifierService;
 use crate::domain::audit::AuditLogEntry;
 use crate::domain::error::DomainError;
@@ -168,7 +170,7 @@ impl LifecycleService {
         };
         let cred = UserCredential {
             user_id: user.id,
-            password_hash: hash_secret(password)?,
+            password_hash: hash_secret_async(password.to_string()).await?,
             created_at: now,
             updated_at: now,
         };
@@ -432,7 +434,7 @@ impl LifecycleService {
 
         let cred = UserCredential {
             user_id: user.id,
-            password_hash: hash_secret(new_password)?,
+            password_hash: hash_secret_async(new_password.to_string()).await?,
             created_at: now,
             updated_at: now,
         };
@@ -806,7 +808,7 @@ impl LifecycleService {
         };
         let cred = UserCredential {
             user_id: user.id,
-            password_hash: hash_secret(password)?,
+            password_hash: hash_secret_async(password.to_string()).await?,
             created_at: now,
             updated_at: now,
         };

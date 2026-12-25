@@ -415,9 +415,11 @@
     }
   });
 
-  // Built-in OAuth 2.1 + PKCE demo launcher
+  // Built-in OAuth 2.1 + PKCE demo launcher (org-aware)
   document.getElementById("btn-test-oauth").addEventListener("click", async () => {
     try {
+      const defaultClientId = currentOrgSlug === "acme" ? "acme-web" : `${currentOrgSlug}-web`;
+      const clientId = qs.get("demo_client_id") || defaultClientId;
       const randomBytes = new Uint8Array(32);
       crypto.getRandomValues(randomBytes);
       const verifier = base64UrlEncode(randomBytes);
@@ -429,12 +431,13 @@
       sessionStorage.setItem("kw_pkce_verifier", verifier);
       sessionStorage.setItem("kw_pkce_state", state);
       sessionStorage.setItem("kw_pkce_redirect", redirectUri);
+      sessionStorage.setItem("kw_pkce_client_id", clientId);
 
       const authParams = new URLSearchParams({
         response_type: "code",
-        client_id: "acme-web",
+        client_id: clientId,
         redirect_uri: redirectUri,
-        scope: "openid profile email offline_access docs:read docs:write",
+        scope: currentOrgSlug === "acme" ? "openid profile email offline_access docs:read docs:write" : "openid profile email",
         state,
         code_challenge: challenge,
         code_challenge_method: "S256",
@@ -646,7 +649,7 @@
     try {
       const form = new URLSearchParams({
         grant_type: "authorization_code",
-        client_id: "acme-web",
+        client_id: sessionStorage.getItem("kw_pkce_client_id") || "acme-web",
         code,
         redirect_uri: redirectUri,
         code_verifier: verifier,

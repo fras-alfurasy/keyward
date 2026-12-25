@@ -43,17 +43,25 @@ pub struct SqliteStorage {
 
 impl SqliteStorage {
     pub async fn connect_and_migrate(database_url: &str) -> Result<Self> {
+        Self::connect_and_migrate_with_max_connections(database_url, 16).await
+    }
+
+    pub async fn connect_and_migrate_with_max_connections(
+        database_url: &str,
+        max_connections: u32,
+    ) -> Result<Self> {
         let mut opts = SqliteConnectOptions::from_str(database_url)
             .with_context(|| format!("invalid sqlite database URL '{database_url}'"))?
             .foreign_keys(true)
-            .create_if_missing(true);
+            .create_if_missing(true)
+            .busy_timeout(std::time::Duration::from_secs(5));
 
         let is_memory = database_url.contains(":memory:");
         if !is_memory {
             opts = opts.journal_mode(SqliteJournalMode::Wal);
         }
 
-        let max_conns = if is_memory { 1 } else { 16 };
+        let max_conns = if is_memory { 1 } else { max_connections.clamp(1, 256) };
         let pool = SqlitePoolOptions::new()
             .max_connections(max_conns)
             .connect_with(opts)

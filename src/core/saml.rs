@@ -1,6 +1,7 @@
 use crate::config::AppConfig;
 use crate::core::audit::AuditService;
 use crate::core::auth::{AuthService, LoginContext, LoginOutput};
+use crate::core::crypto::SecretCipher;
 use crate::domain::enterprise_protocols::{PublicSamlIdp, SamlServiceProvider, SamlSigningKey};
 use crate::domain::error::DomainError;
 use crate::domain::user::User;
@@ -60,6 +61,8 @@ pub struct SamlService {
     auth: AuthService,
     #[cfg_attr(not(feature = "saml"), allow(dead_code))]
     audit: AuditService,
+    #[cfg_attr(not(feature = "saml"), allow(dead_code))]
+    cipher: SecretCipher,
 }
 
 #[derive(Debug, Clone)]
@@ -92,22 +95,27 @@ impl SamlService {
         storage: Storage,
         auth: AuthService,
         audit: AuditService,
+        cipher: SecretCipher,
     ) -> anyhow::Result<Self> {
         Ok(Self {
             config,
             storage,
             auth,
             audit,
+            cipher,
         })
     }
 
     #[cfg(feature = "saml")]
     async fn ensure_active_key(&self) -> Result<SamlSigningKey, DomainError> {
-        if let Some(existing) = self.storage.saml.get_active_key().await? {
+        if let Some(mut existing) = self.storage.saml.get_active_key().await? {
+            existing.private_key_pem = self.cipher.decrypt(&existing.private_key_pem)?;
             return Ok(existing);
         }
         let key = Self::generate_x509_signing_key(&self.config.issuer())?;
-        self.storage.saml.create_key(&key).await?;
+        let mut to_store = key.clone();
+        to_store.private_key_pem = self.cipher.encrypt(&to_store.private_key_pem)?;
+        self.storage.saml.create_key(&to_store).await?;
         tracing::info!(kid = %key.kid, "generated initial SAML 2.0 X.509 RSA-2048 signing key");
         Ok(key)
     }
@@ -191,7 +199,9 @@ impl SamlService {
         let now = Utc::now();
         self.storage.saml.retire_all_active_keys(now).await?;
         let next = Self::generate_x509_signing_key(&self.config.issuer())?;
-        self.storage.saml.create_key(&next).await?;
+        let mut to_store = next.clone();
+        to_store.private_key_pem = self.cipher.encrypt(&to_store.private_key_pem)?;
+        self.storage.saml.create_key(&to_store).await?;
 
         self.audit
             .record(AuditLogEntry::new(

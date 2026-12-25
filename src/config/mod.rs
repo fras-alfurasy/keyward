@@ -48,6 +48,12 @@ pub struct AppConfig {
     pub root_mode: RootMode,
     pub bootstrap_config: Option<PathBuf>,
     pub cors_origins: Vec<String>,
+    pub db_max_connections: u32,
+    pub encryption_key: Option<String>,
+    pub trust_proxy_headers: bool,
+    pub cleanup_interval_secs: u64,
+    pub key_sync_interval_secs: u64,
+    pub max_request_body_bytes: usize,
     pub tokens: TokenConfig,
     pub rate_limit: RateLimitConfig,
     pub smtp: SmtpConfig,
@@ -127,6 +133,12 @@ impl Default for AppConfig {
             root_mode: RootMode::Landing,
             bootstrap_config: None,
             cors_origins: Vec::new(),
+            db_max_connections: 16,
+            encryption_key: None,
+            trust_proxy_headers: false,
+            cleanup_interval_secs: 900,
+            key_sync_interval_secs: 30,
+            max_request_body_bytes: 4 * 1024 * 1024,
             tokens: TokenConfig::default(),
             rate_limit: RateLimitConfig::default(),
             smtp: SmtpConfig::default(),
@@ -162,6 +174,12 @@ struct PartialAppConfig {
     root_mode: Option<RootMode>,
     bootstrap_config: Option<PathBuf>,
     cors_origins: Option<Vec<String>>,
+    db_max_connections: Option<u32>,
+    encryption_key: Option<String>,
+    trust_proxy_headers: Option<bool>,
+    cleanup_interval_secs: Option<u64>,
+    key_sync_interval_secs: Option<u64>,
+    max_request_body_bytes: Option<usize>,
     tokens: Option<PartialTokenConfig>,
     rate_limit: Option<PartialRateLimitConfig>,
     smtp: Option<PartialSmtpConfig>,
@@ -242,6 +260,26 @@ impl AppConfig {
         }
         if let Some(v) = partial.cors_origins {
             self.cors_origins = v;
+        }
+        if let Some(v) = partial.db_max_connections {
+            self.db_max_connections = v.clamp(1, 256);
+        }
+        if let Some(v) = partial.encryption_key {
+            if !v.trim().is_empty() {
+                self.encryption_key = Some(v);
+            }
+        }
+        if let Some(v) = partial.trust_proxy_headers {
+            self.trust_proxy_headers = v;
+        }
+        if let Some(v) = partial.cleanup_interval_secs {
+            self.cleanup_interval_secs = v;
+        }
+        if let Some(v) = partial.key_sync_interval_secs {
+            self.key_sync_interval_secs = v;
+        }
+        if let Some(v) = partial.max_request_body_bytes {
+            self.max_request_body_bytes = v.clamp(64 * 1024, 32 * 1024 * 1024);
         }
         if let Some(rl) = partial.rate_limit {
             if let Some(v) = rl.ip_per_minute {
@@ -351,6 +389,33 @@ impl AppConfig {
             if !origins.is_empty() {
                 self.cors_origins = origins;
             }
+        }
+        if let Ok(v) = std::env::var("KEYWARD_DB_MAX_CONNECTIONS") {
+            let n: u32 = v
+                .parse()
+                .with_context(|| format!("invalid KEYWARD_DB_MAX_CONNECTIONS '{v}'"))?;
+            self.db_max_connections = n.clamp(1, 256);
+        }
+        if let Ok(v) = std::env::var("KEYWARD_ENCRYPTION_KEY") {
+            if !v.trim().is_empty() {
+                self.encryption_key = Some(v);
+            }
+        }
+        if let Ok(v) = std::env::var("KEYWARD_TRUST_PROXY_HEADERS") {
+            self.trust_proxy_headers = matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            );
+        }
+        if let Ok(v) = std::env::var("KEYWARD_CLEANUP_INTERVAL_SECS") {
+            self.cleanup_interval_secs = v.parse()?;
+        }
+        if let Ok(v) = std::env::var("KEYWARD_KEY_SYNC_INTERVAL_SECS") {
+            self.key_sync_interval_secs = v.parse()?;
+        }
+        if let Ok(v) = std::env::var("KEYWARD_MAX_BODY_BYTES") {
+            let n: usize = v.parse()?;
+            self.max_request_body_bytes = n.clamp(64 * 1024, 32 * 1024 * 1024);
         }
         if let Ok(v) = std::env::var("KEYWARD_RATE_LIMIT_IP_PER_MINUTE") {
             self.rate_limit.ip_per_minute = v.parse()?;

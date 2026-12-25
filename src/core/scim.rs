@@ -1,5 +1,5 @@
 use crate::core::audit::AuditService;
-use crate::core::crypto::{generate_random_token, hash_secret, verify_secret};
+use crate::core::crypto::{generate_random_token, hash_secret_async, verify_secret_async};
 use crate::domain::audit::AuditLogEntry;
 use crate::domain::error::DomainError;
 use crate::domain::federation::ScimToken;
@@ -119,7 +119,7 @@ impl ScimService {
             generate_random_token(28)
         );
         let token_prefix = raw_token[..16].to_string();
-        let token_hash = hash_secret(&raw_token)?;
+        let token_hash = hash_secret_async(raw_token.clone()).await?;
         let token = ScimToken {
             id: ScimTokenId::new(),
             org_id,
@@ -157,7 +157,7 @@ impl ScimService {
             if tok.revoked_at.is_some() {
                 continue;
             }
-            if verify_secret(raw_token, &tok.token_hash)? {
+            if verify_secret_async(raw_token.to_string(), tok.token_hash.clone()).await? {
                 let _ = self.storage.scim_tokens.touch_last_used(tok.id, now).await;
                 let org_id = tok.org_id;
                 return Ok((tok, org_id));

@@ -39,7 +39,15 @@ services:
       # KEYWARD_BOOTSTRAP_CONFIG: /app/config/seed-identity.yaml
       # Optional comma-separated CORS allowed origins for external browser SPAs:
       KEYWARD_CORS_ORIGINS: ${KEYWARD_CORS_ORIGINS:-http://localhost:3000}
-      # Optional OpenTelemetry OTLP/HTTP metrics endpoint:
+      # Optional AES-256-GCM master key for encrypting stored signing keys, TOTP & IdP secrets at rest:
+      # KEYWARD_ENCRYPTION_KEY: ${KEYWARD_ENCRYPTION_KEY:-}
+      # Set true ONLY when deployed behind a trusted reverse proxy (Nginx/Caddy/Traefik/Cloudflare):
+      KEYWARD_TRUST_PROXY_HEADERS: ${KEYWARD_TRUST_PROXY_HEADERS:-false}
+      # Database connection pool size & background maintenance intervals:
+      KEYWARD_DB_MAX_CONNECTIONS: ${KEYWARD_DB_MAX_CONNECTIONS:-16}
+      KEYWARD_CLEANUP_INTERVAL_SECS: ${KEYWARD_CLEANUP_INTERVAL_SECS:-900}
+      KEYWARD_KEY_SYNC_INTERVAL_SECS: ${KEYWARD_KEY_SYNC_INTERVAL_SECS:-30}
+      # Optional OpenTelemetry OTLP/HTTP metrics endpoint (Prometheus scrape always at /metrics):
       # KEYWARD_OTLP_ENDPOINT: http://otel-collector:4318/v1/metrics
       RUST_LOG: keyward=info,tower_http=info
     healthcheck:

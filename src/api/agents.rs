@@ -3,7 +3,7 @@ use crate::api::middleware::{
     extract_bearer_token, extract_csrf_header, extract_request_meta, extract_session_cookie,
     AdminPrincipal,
 };
-use crate::core::crypto::{constant_time_eq, generate_random_token, hash_secret};
+use crate::core::crypto::{constant_time_eq, generate_random_token, hash_secret_async};
 use crate::core::oidc::GRANT_TYPE_TOKEN_EXCHANGE;
 use crate::core::CoreServices;
 use crate::domain::audit::AuditLogEntry;
@@ -264,7 +264,7 @@ pub async fn dynamic_client_register(
     let (plain_secret, secret_hash) = match client_type {
         ClientType::Confidential => {
             let secret = format!("kw_secret_{}", generate_random_token(32));
-            let hash = hash_secret(&secret)?;
+            let hash = hash_secret_async(secret.clone()).await?;
             (Some(secret), Some(hash))
         }
         ClientType::Public => (None, None),

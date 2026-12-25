@@ -541,3 +541,37 @@ pub trait AgentDelegationRepository: Send + Sync {
         revoked_by: &str,
     ) -> Result<u64, DomainError>;
 }
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct PurgeReport {
+    pub sessions: u64,
+    pub authorization_codes: u64,
+    pub refresh_tokens: u64,
+    pub auth_flows: u64,
+    pub verification_tokens: u64,
+    pub sso_auth_states: u64,
+    pub device_codes: u64,
+    pub agent_delegations: u64,
+    pub outbox_messages: u64,
+}
+
+impl PurgeReport {
+    pub fn total(&self) -> u64 {
+        self.sessions
+            + self.authorization_codes
+            + self.refresh_tokens
+            + self.auth_flows
+            + self.verification_tokens
+            + self.sso_auth_states
+            + self.device_codes
+            + self.agent_delegations
+            + self.outbox_messages
+    }
+}
+
+/// Background maintenance repository that purges expired ephemeral records
+/// without ever touching append-only `audit_logs`.
+#[async_trait]
+pub trait MaintenanceRepository: Send + Sync {
+    async fn purge_expired(&self, now: DateTime<Utc>) -> Result<PurgeReport, DomainError>;
+}

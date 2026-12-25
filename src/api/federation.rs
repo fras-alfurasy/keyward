@@ -203,7 +203,7 @@ pub async fn create_idp(
         slug,
         provider_type,
         client_id: req.client_id.trim().to_string(),
-        client_secret: req.client_secret,
+        client_secret: core.cipher.encrypt(&req.client_secret)?,
         issuer_url: req.issuer_url.filter(|s| !s.trim().is_empty()),
         authorization_url,
         token_url,
@@ -351,7 +351,7 @@ fn scim_error(err: DomainError) -> Response {
 async fn require_scim_org(core: &CoreServices, headers: &HeaderMap) -> Result<OrgId, Response> {
     let raw = extract_bearer_token(headers)
         .ok_or_else(|| scim_error(DomainError::Unauthorized("missing SCIM Bearer token".to_string())))?;
-    let (_, org_id) = core.scim.verify_token(&raw).await.map_err(scim_error)?;
+    let (_, org_id) = core.scim.verify_token(raw).await.map_err(scim_error)?;
     Ok(org_id)
 }
 
@@ -387,6 +387,15 @@ pub async fn scim_list_users(
     }
 }
 
+fn scim_serialize<T: serde::Serialize>(status: StatusCode, value: T) -> Response {
+    match serde_json::to_value(value) {
+        Ok(v) => scim_response(status, v),
+        Err(e) => scim_error(DomainError::Internal(format!(
+            "failed to serialize SCIM response: {e}"
+        ))),
+    }
+}
+
 pub async fn scim_create_user(
     State(core): State<CoreServices>,
     headers: HeaderMap,
@@ -397,7 +406,7 @@ pub async fn scim_create_user(
         Err(r) => return r,
     };
     match core.scim.create_user(org_id, payload).await {
-        Ok(user) => scim_response(StatusCode::CREATED, serde_json::to_value(user).unwrap()),
+        Ok(user) => scim_serialize(StatusCode::CREATED, user),
         Err(e) => scim_error(e),
     }
 }
@@ -412,7 +421,7 @@ pub async fn scim_get_user(
         Err(r) => return r,
     };
     match core.scim.get_user(org_id, user_id).await {
-        Ok(user) => scim_response(StatusCode::OK, serde_json::to_value(user).unwrap()),
+        Ok(user) => scim_serialize(StatusCode::OK, user),
         Err(e) => scim_error(e),
     }
 }
@@ -428,7 +437,7 @@ pub async fn scim_replace_user(
         Err(r) => return r,
     };
     match core.scim.replace_user(org_id, user_id, payload).await {
-        Ok(user) => scim_response(StatusCode::OK, serde_json::to_value(user).unwrap()),
+        Ok(user) => scim_serialize(StatusCode::OK, user),
         Err(e) => scim_error(e),
     }
 }
@@ -444,7 +453,7 @@ pub async fn scim_patch_user(
         Err(r) => return r,
     };
     match core.scim.patch_user(org_id, user_id, patch).await {
-        Ok(user) => scim_response(StatusCode::OK, serde_json::to_value(user).unwrap()),
+        Ok(user) => scim_serialize(StatusCode::OK, user),
         Err(e) => scim_error(e),
     }
 }
@@ -498,7 +507,7 @@ pub async fn scim_create_group(
         Err(r) => return r,
     };
     match core.scim.create_group(org_id, payload).await {
-        Ok(group) => scim_response(StatusCode::CREATED, serde_json::to_value(group).unwrap()),
+        Ok(group) => scim_serialize(StatusCode::CREATED, group),
         Err(e) => scim_error(e),
     }
 }
@@ -513,7 +522,7 @@ pub async fn scim_get_group(
         Err(r) => return r,
     };
     match core.scim.get_group(org_id, group_id).await {
-        Ok(group) => scim_response(StatusCode::OK, serde_json::to_value(group).unwrap()),
+        Ok(group) => scim_serialize(StatusCode::OK, group),
         Err(e) => scim_error(e),
     }
 }
@@ -529,7 +538,7 @@ pub async fn scim_patch_group(
         Err(r) => return r,
     };
     match core.scim.patch_group(org_id, group_id, patch).await {
-        Ok(group) => scim_response(StatusCode::OK, serde_json::to_value(group).unwrap()),
+        Ok(group) => scim_serialize(StatusCode::OK, group),
         Err(e) => scim_error(e),
     }
 }

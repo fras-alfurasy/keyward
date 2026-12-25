@@ -13,14 +13,54 @@ pub mod protocols;
 pub mod ui;
 
 use crate::core::CoreServices;
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Request};
 use axum::http::{header, HeaderName, HeaderValue, Method};
+use axum::middleware::{from_fn, Next};
+use axum::response::Response;
 use axum::routing::{delete, get, post};
 use axum::Router;
+use std::net::SocketAddr;
 use tower_http::cors::CorsLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
 
+async fn sanitize_client_ip_headers(
+    trust_proxy_headers: bool,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    let peer_ip = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ci| ci.0.ip().to_string());
+
+    if !trust_proxy_headers {
+        req.headers_mut().remove("x-forwarded-for");
+        req.headers_mut().remove("x-real-ip");
+        if let Some(ip) = peer_ip {
+            if let Ok(hv) = HeaderValue::from_str(&ip) {
+                req.headers_mut()
+                    .insert(HeaderName::from_static("x-real-ip"), hv);
+            }
+        }
+    } else if req.headers().get("x-forwarded-for").is_none()
+        && req.headers().get("x-real-ip").is_none()
+    {
+        if let Some(ip) = peer_ip {
+            if let Ok(hv) = HeaderValue::from_str(&ip) {
+                req.headers_mut()
+                    .insert(HeaderName::from_static("x-real-ip"), hv);
+            }
+        }
+    }
+
+    next.run(req).await
+}
+
 pub fn build_router(core: CoreServices) -> Router {
+    let trust_proxy_headers = core.config.trust_proxy_headers;
+    let max_body_bytes = core.config.max_request_body_bytes;
+    let is_https = core.config.issuer_url.scheme() == "https";
     let cors_origins: Vec<HeaderValue> = core
         .config
         .cors_origins
@@ -37,9 +77,10 @@ pub fn build_router(core: CoreServices) -> Router {
         .route("/device", get(ui::device_page))
         .route("/admin", get(ui::admin_page))
         .route("/assets/{*path}", get(ui::static_asset))
-        // Health & Readiness probes
+        // Health, Readiness & Prometheus Metrics
         .route("/healthz", get(health::healthz))
         .route("/readyz", get(health::readyz))
+        .route("/metrics", get(health::metrics))
         // OIDC, OAuth 2.1 & MCP Discovery / JWKS (RFC 8414, RFC 9728)
         .route("/.well-known/openid-configuration", get(oauth::discovery))
         .route(
@@ -420,6 +461,10 @@ pub fn build_router(core: CoreServices) -> Router {
         )
         .route("/api/v1/keys/rotate", post(admin::rotate_signing_key))
         .with_state(core)
+        .layer(DefaultBodyLimit::max(max_body_bytes))
+        .layer(from_fn(move |req, next| {
+            sanitize_client_ip_headers(trust_proxy_headers, req, next)
+        }))
         .layer(SetResponseHeaderLayer::if_not_present(
             axum::http::header::X_CONTENT_TYPE_OPTIONS,
             HeaderValue::from_static("nosniff"),
@@ -428,7 +473,20 @@ pub fn build_router(core: CoreServices) -> Router {
             axum::http::header::X_FRAME_OPTIONS,
             HeaderValue::from_static("DENY"),
         ))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            axum::http::header::REFERRER_POLICY,
+            HeaderValue::from_static("no-referrer"),
+        ))
         .layer(TraceLayer::new_for_http());
+
+    let app = if is_https {
+        app.layer(SetResponseHeaderLayer::if_not_present(
+            axum::http::header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+        ))
+    } else {
+        app
+    };
 
     if cors_origins.is_empty() {
         app

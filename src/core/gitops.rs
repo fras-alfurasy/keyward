@@ -328,6 +328,26 @@ impl GitOpsService {
                                     client.grant_types, client_spec.grant_types
                                 ));
                             }
+                            if client.is_agent != client_spec.is_agent {
+                                diffs.push(format!(
+                                    "is_agent: {} -> {}",
+                                    client.is_agent, client_spec.is_agent
+                                ));
+                            }
+                            if client.agent_max_ttl_secs != client_spec.agent_max_ttl_secs {
+                                diffs.push(format!(
+                                    "agent_max_ttl_secs: {:?} -> {:?}",
+                                    client.agent_max_ttl_secs, client_spec.agent_max_ttl_secs
+                                ));
+                            }
+                            if client.agent_allowed_resources != client_spec.agent_allowed_resources
+                            {
+                                diffs.push(format!(
+                                    "agent_allowed_resources: {:?} -> {:?}",
+                                    client.agent_allowed_resources,
+                                    client_spec.agent_allowed_resources
+                                ));
+                            }
                             if let Some(secret) = &desired_secret {
                                 let matches = match &client.client_secret_hash {
                                     Some(hash) => verify_secret(secret, hash)?,

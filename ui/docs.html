@@ -1277,14 +1277,15 @@ fn verify(secret: &amp;str, body: &amp;[u8], header: &amp;str) -&gt; bool {
             environment-based configuration for edge or Kubernetes deployments.
           </p>
 
-          <h2>Metrics &amp; Rate Limiting</h2>
+          <h2>Metrics, Prometheus Scrape &amp; Rate Limiting</h2>
           <p>
-            Keyward emits structured <code>tracing</code> spans and OpenTelemetry metrics
-            (<code>keyward.tokens.issued</code>, <code>keyward.auth.login_attempts</code>,
-            <code>keyward.wasm.hook_duration_ms</code>, <code>keyward.db.ping_duration_ms</code>,
-            <code>keyward.rate_limit.rejected</code>) over OTLP/HTTP whenever <code>KEYWARD_OTLP_ENDPOINT</code> is set.
-            Per-IP and per-account rate limiting protects <code>/auth/login</code>, <code>/oauth2/token</code>, and
+            Keyward emits structured <code>tracing</code> spans, exposes a native Prometheus scrape endpoint at
+            <code>GET /metrics</code>, and pushes OpenTelemetry metrics over OTLP/HTTP whenever
+            <code>KEYWARD_OTLP_ENDPOINT</code> is set. Per-IP and per-account rate limiting protects
+            <code>/auth/login</code>, <code>/oauth2/token</code>, <code>/oauth2/register</code>, and
             <code>/api/v1/flows/*</code> with <code>429 Too Many Requests</code> and <code>Retry-After</code> headers.
+            In production, set <code>KEYWARD_ENCRYPTION_KEY</code> to enable AES-256-GCM envelope encryption at rest for
+            signing keys, SAML private keys, TOTP secrets, external IdP secrets, and LDAP bind passwords.
           </p>
 
           <h2>Environment Variables Reference</h2>
@@ -1300,6 +1301,12 @@ fn verify(secret: &amp;str, body: &amp;[u8], header: &amp;str) -&gt; bool {
                 <tr><td><code>KEYWARD_ROOT_MODE</code></td><td><code>landing</code></td><td>Root <code>/</code> behavior: <code>landing</code> (product page), <code>login</code>, or <code>admin</code></td></tr>
                 <tr><td><code>KEYWARD_BOOTSTRAP_CONFIG</code></td><td><em>none</em></td><td>Path to YAML/TOML GitOps manifest applied idempotently on server startup</td></tr>
                 <tr><td><code>KEYWARD_CORS_ORIGINS</code></td><td><em>disabled</em></td><td>Comma-separated allowed browser origins (e.g. <code>http://localhost:3000</code>)</td></tr>
+                <tr><td><code>KEYWARD_ENCRYPTION_KEY</code></td><td><em>disabled</em></td><td>AES-256-GCM key (64 hex chars, 32-byte base64, or &ge;16-char passphrase) for encrypting DB secrets at rest</td></tr>
+                <tr><td><code>KEYWARD_TRUST_PROXY_HEADERS</code></td><td><code>false</code></td><td>Trust <code>X-Forwarded-For</code> / <code>X-Real-IP</code> (enable only behind a stripping reverse proxy)</td></tr>
+                <tr><td><code>KEYWARD_DB_MAX_CONNECTIONS</code></td><td><code>16</code></td><td>SQLx database connection pool size (<code>1..=256</code>)</td></tr>
+                <tr><td><code>KEYWARD_CLEANUP_INTERVAL_SECS</code></td><td><code>900</code></td><td>Background expired-row reaper interval in seconds (<code>0</code> disables; never touches <code>audit_logs</code>)</td></tr>
+                <tr><td><code>KEYWARD_KEY_SYNC_INTERVAL_SECS</code></td><td><code>30</code></td><td>Multi-replica signing key ring reload interval in seconds</td></tr>
+                <tr><td><code>KEYWARD_MAX_BODY_BYTES</code></td><td><code>4194304</code></td><td>Maximum HTTP request body size in bytes (default 4 MiB)</td></tr>
                 <tr><td><code>KEYWARD_ADMIN_API_KEY</code></td><td><em>none</em></td><td>Bootstrap Bearer token for <code>/api/v1/*</code></td></tr>
                 <tr><td><code>KEYWARD_SIGNING_ALGORITHM</code></td><td><code>EdDSA</code></td><td>Auto-generated key algorithm (<code>EdDSA</code> or <code>ES256</code>)</td></tr>
                 <tr><td><code>KEYWARD_ACCESS_TOKEN_TTL_SECS</code></td><td><code>600</code></td><td>Short-lived access token TTL (enforced <code>300..=900</code>s)</td></tr>

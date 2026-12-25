@@ -1,6 +1,6 @@
 use crate::core::audit::AuditService;
 use crate::core::auth::LoginContext;
-use crate::core::crypto::{hash_secret, verify_secret};
+use crate::core::crypto::{hash_secret_async, verify_secret_async, SecretCipher};
 use crate::domain::audit::AuditLogEntry;
 use crate::domain::error::DomainError;
 use crate::domain::ids::{BackupCodeId, OrgId, UserId};
@@ -20,6 +20,7 @@ const BACKUP_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 pub struct TotpService {
     storage: Storage,
     audit: AuditService,
+    cipher: SecretCipher,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -45,8 +46,12 @@ pub enum TotpVerificationMethod {
 }
 
 impl TotpService {
-    pub fn new(storage: Storage, audit: AuditService) -> Self {
-        Self { storage, audit }
+    pub fn new(storage: Storage, audit: AuditService, cipher: SecretCipher) -> Self {
+        Self {
+            storage,
+            audit,
+            cipher,
+        }
     }
 
     pub async fn enroll(
@@ -80,7 +85,7 @@ impl TotpService {
         for _ in 0..BACKUP_CODE_COUNT {
             let code = generate_backup_code();
             let normalized = normalize_backup_code(&code);
-            let hash = hash_secret(&normalized)?;
+            let hash = hash_secret_async(normalized).await?;
             plaintext_codes.push(code);
             hashed_codes.push(UserBackupCode {
                 id: BackupCodeId::new(),
@@ -91,10 +96,11 @@ impl TotpService {
             });
         }
 
+        let encrypted_secret = self.cipher.encrypt(&secret_base32)?;
         let totp_record = UserTotp {
             user_id,
             org_id,
-            secret_base32: secret_base32.clone(),
+            secret_base32: encrypted_secret,
             enabled: false,
             created_at: now,
             verified_at: None,
@@ -150,7 +156,8 @@ impl TotpService {
             .await?
             .ok_or_else(|| DomainError::NotFound("user not found".to_string()))?;
 
-        let totp = build_totp(&record.secret_base32, &org.name, &user.email)?;
+        let decrypted_secret = self.cipher.decrypt(&record.secret_base32)?;
+        let totp = build_totp(&decrypted_secret, &org.name, &user.email)?;
         let valid = totp
             .check_current(code.trim())
             .map_err(|e| DomainError::Crypto(format!("system clock error during TOTP check: {e}")))?;
@@ -221,7 +228,8 @@ impl TotpService {
             .await?
             .ok_or_else(|| DomainError::NotFound("user not found".to_string()))?;
 
-        let totp = build_totp(&record.secret_base32, &org.name, &user.email)?;
+        let decrypted_secret = self.cipher.decrypt(&record.secret_base32)?;
+        let totp = build_totp(&decrypted_secret, &org.name, &user.email)?;
         if trimmed.len() == 6 && trimmed.bytes().all(|b| b.is_ascii_digit()) {
             let valid = totp
                 .check_current(trimmed)
@@ -246,7 +254,7 @@ impl TotpService {
         let normalized = normalize_backup_code(trimmed);
         let unused_codes = self.storage.totp.list_unused_backup_codes(user_id).await?;
         for backup in unused_codes {
-            if verify_secret(&normalized, &backup.code_hash)? {
+            if verify_secret_async(normalized.clone(), backup.code_hash.clone()).await? {
                 let consumed = self
                     .storage
                     .totp

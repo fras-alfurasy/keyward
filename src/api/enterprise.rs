@@ -3,7 +3,7 @@ use crate::api::middleware::{
     extract_csrf_header, extract_request_meta, extract_session_cookie, AdminPrincipal,
 };
 use crate::core::auth::DiscoveredOrg;
-use crate::core::crypto::{constant_time_eq, generate_random_token, hash_secret};
+use crate::core::crypto::{constant_time_eq, generate_random_token, hash_secret_async};
 use crate::core::CoreServices;
 use crate::domain::audit::AuditLogEntry;
 use crate::domain::error::DomainError;
@@ -153,7 +153,7 @@ async fn issue_pat_for_user(
     }
     let raw_secret = format!("kw_pat_{}", generate_random_token(32));
     let token_prefix = raw_secret[..15].to_string();
-    let token_hash = hash_secret(&raw_secret)?;
+    let token_hash = hash_secret_async(raw_secret.clone()).await?;
     let now = Utc::now();
     let expires_at = req
         .expires_in_days

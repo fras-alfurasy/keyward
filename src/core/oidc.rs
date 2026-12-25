@@ -1,7 +1,8 @@
 use crate::config::AppConfig;
 use crate::core::audit::AuditService;
 use crate::core::crypto::{
-    generate_random_token, sha256_b64url, validate_pkce_challenge, verify_pkce_s256, verify_secret,
+    generate_random_token, sha256_b64url, validate_pkce_challenge, verify_pkce_s256,
+    verify_secret_async,
 };
 use crate::core::keys::KeyManager;
 use crate::core::telemetry::KeywardMetrics;
@@ -438,6 +439,12 @@ impl OidcService {
             .await?
             .ok_or_else(|| DomainError::InvalidClient("invalid client credentials".to_string()))?;
 
+        if client.agent_suspended {
+            return Err(DomainError::AccessDenied(
+                "AI agent is currently suspended by administrator".to_string(),
+            ));
+        }
+
         match client.client_type {
             ClientType::Confidential => {
                 let provided_secret = client_secret.ok_or_else(|| {
@@ -448,7 +455,7 @@ impl OidcService {
                 let stored_hash = client.client_secret_hash.as_deref().ok_or_else(|| {
                     DomainError::InvalidClient("client secret not configured".to_string())
                 })?;
-                if !verify_secret(provided_secret, stored_hash)? {
+                if !verify_secret_async(provided_secret.to_string(), stored_hash.to_string()).await? {
                     return Err(DomainError::InvalidClient(
                         "invalid client credentials".to_string(),
                     ));
@@ -821,6 +828,7 @@ impl OidcService {
     /// enforces strict scope intersection (zero privilege escalation), and logs
     /// the full delegation chain in `audit_logs`.
     #[tracing::instrument(name = "oidc.token_exchange_grant", skip(self, agent_client, subject_token, meta), fields(agent_client_id = %agent_client.client_id))]
+    #[allow(clippy::too_many_arguments)]
     pub async fn token_exchange_grant(
         &self,
         agent_client: &OAuthClient,
@@ -1342,7 +1350,10 @@ impl OidcService {
                     {
                         continue;
                     }
-                    if verify_secret(raw_token, &pat.token_hash).unwrap_or(false) {
+                    if verify_secret_async(raw_token.to_string(), pat.token_hash.clone())
+                        .await
+                        .unwrap_or(false)
+                    {
                         return Ok(IntrospectResponse {
                             active: true,
                             scope: Some(pat.scopes.join(" ")),

@@ -1,6 +1,6 @@
 use crate::core::CoreServices;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::json;
@@ -9,6 +9,17 @@ use std::time::Instant;
 /// Liveness probe: confirms the HTTP server process is responsive.
 pub async fn healthz() -> impl IntoResponse {
     (StatusCode::OK, Json(json!({ "status": "ok" })))
+}
+
+/// Prometheus metrics scrape endpoint (`text/plain; version=0.0.4`).
+pub async fn metrics(State(core): State<CoreServices>) -> Response {
+    let body = core.metrics.render_prometheus();
+    let mut resp = (StatusCode::OK, body).into_response();
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"),
+    );
+    resp
 }
 
 /// Readiness probe: verifies database connectivity and active signing key availability.

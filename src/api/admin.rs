@@ -1,6 +1,6 @@
 use crate::api::error::ApiError;
 use crate::api::middleware::{extract_request_meta, AdminPrincipal};
-use crate::core::crypto::{generate_random_token, hash_secret};
+use crate::core::crypto::{generate_random_token, hash_secret_async};
 use crate::core::wasm::{DEFAULT_FUEL_LIMIT, DEFAULT_TIMEOUT_MS};
 use crate::core::CoreServices;
 use crate::domain::audit::{AuditLogEntry, AuditLogFilter, AuditLogPage};
@@ -295,7 +295,7 @@ pub async fn create_user(
             core.auth.validate_password_for_org(org_id, &pwd).await?;
             Some(UserCredential {
                 user_id: user.id,
-                password_hash: hash_secret(&pwd)?,
+                password_hash: hash_secret_async(pwd.clone()).await?,
                 created_at: now,
                 updated_at: now,
             })
@@ -397,7 +397,7 @@ pub async fn update_user(
             .await?;
         let cred = UserCredential {
             user_id: user.id,
-            password_hash: hash_secret(&pwd)?,
+            password_hash: hash_secret_async(pwd.clone()).await?,
             created_at: now,
             updated_at: now,
         };
@@ -640,7 +640,7 @@ pub async fn create_client(
     let (plain_secret, secret_hash) = match req.client_type {
         ClientType::Confidential => {
             let secret = format!("kw_secret_{}", generate_random_token(32));
-            let hash = hash_secret(&secret)?;
+            let hash = hash_secret_async(secret.clone()).await?;
             (Some(secret), Some(hash))
         }
         ClientType::Public => (None, None),

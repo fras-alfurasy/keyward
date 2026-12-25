@@ -9,9 +9,9 @@ use crate::domain::error::DomainError;
 use crate::storage::traits::{
     AgentDelegationRepository, AuditLogRepository, AuthCodeRepository, AuthFlowRepository,
     ClientRepository, DeviceCodeRepository, GroupRepository, HealthRepository, IdpRepository,
-    LdapDirectoryRepository, OrgDomainRepository, OrgPolicyRepository, OrgRepository,
-    OutboxRepository, PasskeyRepository, PatRepository, PermissionRepository, ProjectRepository,
-    RefreshTokenRepository, RoleRepository, SamlRepository, ScimTokenRepository,
+    LdapDirectoryRepository, MaintenanceRepository, OrgDomainRepository, OrgPolicyRepository,
+    OrgRepository, OutboxRepository, PasskeyRepository, PatRepository, PermissionRepository,
+    ProjectRepository, RefreshTokenRepository, RoleRepository, SamlRepository, ScimTokenRepository,
     SessionRepository, SigningKeyRepository, TotpRepository, UserRepository,
     VerificationTokenRepository, WasmHookRepository, WebhookRepository,
 };
@@ -49,22 +49,41 @@ pub struct Storage {
     pub ldap_directories: Arc<dyn LdapDirectoryRepository>,
     pub saml: Arc<dyn SamlRepository>,
     pub agent_delegations: Arc<dyn AgentDelegationRepository>,
+    pub maintenance: Arc<dyn MaintenanceRepository>,
 }
 
 impl Storage {
     pub async fn connect_and_migrate(database_url: &str) -> Result<Self> {
+        Self::connect_and_migrate_with_max_connections(database_url, 16).await
+    }
+
+    pub async fn connect_and_migrate_with_max_connections(
+        database_url: &str,
+        max_connections: u32,
+    ) -> Result<Self> {
         let lower = database_url.to_ascii_lowercase();
 
         #[cfg(feature = "sqlite")]
         if lower.starts_with("sqlite:") {
-            let backend = Arc::new(sqlite::SqliteStorage::connect_and_migrate(database_url).await?);
+            let backend = Arc::new(
+                sqlite::SqliteStorage::connect_and_migrate_with_max_connections(
+                    database_url,
+                    max_connections,
+                )
+                .await?,
+            );
             return Ok(Self::from_backend(backend));
         }
 
         #[cfg(feature = "postgres")]
         if lower.starts_with("postgres:") || lower.starts_with("postgresql:") {
-            let backend =
-                Arc::new(postgres::PostgresStorage::connect_and_migrate(database_url).await?);
+            let backend = Arc::new(
+                postgres::PostgresStorage::connect_and_migrate_with_max_connections(
+                    database_url,
+                    max_connections,
+                )
+                .await?,
+            );
             return Ok(Self::from_backend(backend));
         }
 
@@ -105,6 +124,7 @@ impl Storage {
             + LdapDirectoryRepository
             + SamlRepository
             + AgentDelegationRepository
+            + MaintenanceRepository
             + 'static,
     {
         Self {
@@ -136,7 +156,8 @@ impl Storage {
             scim_tokens: backend.clone(),
             ldap_directories: backend.clone(),
             saml: backend.clone(),
-            agent_delegations: backend,
+            agent_delegations: backend.clone(),
+            maintenance: backend,
         }
     }
 }

@@ -3,15 +3,18 @@ use crate::core::telemetry::KeywardMetrics;
 use crate::domain::audit::AuditLogEntry;
 use crate::domain::error::DomainError;
 use crate::domain::hook::{HookType, WasmHook};
-use crate::domain::ids::OrgId;
+use crate::domain::ids::{OrgId, WasmHookId};
 use crate::storage::traits::WasmHookRepository;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use wasmtime::{Config, Engine, Instance, Module, Store, StoreLimits, StoreLimitsBuilder, Trap};
+
+const MAX_COMPILED_CACHE_ENTRIES: usize = 256;
 
 pub const DEFAULT_FUEL_LIMIT: u64 = 1_000_000;
 pub const DEFAULT_TIMEOUT_MS: u32 = 50;
@@ -68,6 +71,7 @@ pub struct WasmRunner {
     repo: Arc<dyn WasmHookRepository>,
     audit: AuditService,
     metrics: KeywardMetrics,
+    compiled_cache: Arc<RwLock<HashMap<(WasmHookId, i64), Module>>>,
     _ticker: Arc<EpochTickerGuard>,
 }
 
@@ -101,6 +105,7 @@ impl WasmRunner {
             repo,
             audit,
             metrics,
+            compiled_cache: Arc::new(RwLock::new(HashMap::new())),
             _ticker: Arc::new(EpochTickerGuard { stop }),
         })
     }
@@ -163,11 +168,33 @@ impl WasmRunner {
             ));
         }
 
+        let module = Module::new(&self.engine, &wasm_bytes)
+            .map_err(|e| DomainError::InvalidRequest(format!("invalid wasm module: {e}")))?;
+
         tokio::task::spawn_blocking(move || {
-            run_sandboxed_module(&engine, &wasm_bytes, &input_bytes, fuel_limit, timeout_ms)
+            run_compiled_module(&engine, &module, &input_bytes, fuel_limit, timeout_ms)
         })
         .await
         .map_err(|e| DomainError::Internal(format!("wasm worker panicked: {e}")))?
+    }
+
+    /// Look up or compile-and-cache a `wasmtime::Module` for a persisted hook version.
+    fn get_or_compile_module(&self, hook: &WasmHook) -> Result<Module, DomainError> {
+        let key = (hook.id, hook.updated_at.timestamp_nanos_opt().unwrap_or(0));
+        if let Ok(guard) = self.compiled_cache.read() {
+            if let Some(m) = guard.get(&key) {
+                return Ok(m.clone());
+            }
+        }
+        let compiled = Module::new(&self.engine, &hook.wasm_bytes)
+            .map_err(|e| DomainError::InvalidRequest(format!("invalid wasm module: {e}")))?;
+        if let Ok(mut guard) = self.compiled_cache.write() {
+            if guard.len() >= MAX_COMPILED_CACHE_ENTRIES {
+                guard.clear();
+            }
+            guard.insert(key, compiled.clone());
+        }
+        Ok(compiled)
     }
 
     /// Run all enabled `pre_token_issue` hooks for an org and return sanitized custom claims.
@@ -295,14 +322,28 @@ impl WasmRunner {
     )]
     async fn execute_hook(&self, hook: &WasmHook, input: Value) -> Result<HookOutput, DomainError> {
         let start = Instant::now();
-        let res = self
-            .execute_raw(
-                hook.wasm_bytes.clone(),
-                input,
-                hook.fuel_limit,
-                hook.timeout_ms,
-            )
-            .await;
+        let res = match self.get_or_compile_module(hook) {
+            Ok(module) => {
+                let engine = self.engine.clone();
+                let fuel_limit = hook.fuel_limit;
+                let timeout_ms = hook.timeout_ms;
+                let input_bytes = serde_json::to_vec(&input).map_err(|e| {
+                    DomainError::Internal(format!("failed to serialize hook input: {e}"))
+                })?;
+                if input_bytes.len() > MAX_IO_BYTES {
+                    Err(DomainError::InvalidRequest(
+                        "hook input payload exceeds maximum size".to_string(),
+                    ))
+                } else {
+                    tokio::task::spawn_blocking(move || {
+                        run_compiled_module(&engine, &module, &input_bytes, fuel_limit, timeout_ms)
+                    })
+                    .await
+                    .map_err(|e| DomainError::Internal(format!("wasm worker panicked: {e}")))?
+                }
+            }
+            Err(e) => Err(e),
+        };
         let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
         let outcome = match &res {
             Ok(out) if out.allow => "allow",
@@ -315,16 +356,13 @@ impl WasmRunner {
     }
 }
 
-fn run_sandboxed_module(
+fn run_compiled_module(
     engine: &Engine,
-    wasm_bytes: &[u8],
+    module: &Module,
     input_bytes: &[u8],
     fuel_limit: u64,
     timeout_ms: u32,
 ) -> Result<HookOutput, DomainError> {
-    let module = Module::new(engine, wasm_bytes)
-        .map_err(|e| DomainError::InvalidRequest(format!("invalid wasm module: {e}")))?;
-
     if let Some(imp) = module.imports().next() {
         return Err(DomainError::AccessDenied(format!(
             "disallowed wasm import '{}::{}'",
@@ -349,7 +387,7 @@ fn run_sandboxed_module(
     store.set_epoch_deadline(deadline_ticks);
 
     // Zero host imports: no filesystem, no network, no ambient capabilities.
-    let instance = Instance::new(&mut store, &module, &[])
+    let instance = Instance::new(&mut store, module, &[])
         .map_err(|e| map_wasm_err("wasm instantiation failed", e))?;
 
     let memory = instance

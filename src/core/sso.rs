@@ -1,7 +1,7 @@
 use crate::config::AppConfig;
 use crate::core::audit::AuditService;
 use crate::core::auth::{AuthService, LoginContext, LoginOutput};
-use crate::core::crypto::{generate_random_token, sha256_b64url};
+use crate::core::crypto::{generate_random_token, sha256_b64url, SecretCipher};
 use crate::core::notifier::NotifierService;
 use crate::domain::audit::AuditLogEntry;
 use crate::domain::error::DomainError;
@@ -23,6 +23,7 @@ pub struct SsoService {
     auth: AuthService,
     notifier: NotifierService,
     audit: AuditService,
+    cipher: SecretCipher,
     http: reqwest::Client,
 }
 
@@ -52,6 +53,7 @@ impl SsoService {
         auth: AuthService,
         notifier: NotifierService,
         audit: AuditService,
+        cipher: SecretCipher,
     ) -> Self {
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
@@ -64,6 +66,7 @@ impl SsoService {
             auth,
             notifier,
             audit,
+            cipher,
             http,
         }
     }
@@ -210,12 +213,13 @@ impl SsoService {
 
         // 1. Exchange authorization code at upstream token endpoint
         let callback_uri = self.callback_url(&idp.slug);
+        let decrypted_secret = self.cipher.decrypt(&idp.client_secret)?;
         let mut form_params = vec![
             ("grant_type", "authorization_code".to_string()),
             ("code", code.to_string()),
             ("redirect_uri", callback_uri),
             ("client_id", idp.client_id.clone()),
-            ("client_secret", idp.client_secret.clone()),
+            ("client_secret", decrypted_secret),
         ];
         if idp.provider_type != ProviderType::Github {
             form_params.push(("code_verifier", state_rec.pkce_verifier.clone()));
