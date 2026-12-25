@@ -32,6 +32,7 @@ mod phase5;
 mod phase6;
 mod phase7;
 mod phase8;
+mod phase9;
 
 static SQLITE_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations/sqlite");
 
@@ -707,6 +708,10 @@ struct ClientRow {
     public_key_pem: Option<String>,
     post_logout_redirect_uris: String,
     backchannel_logout_uri: Option<String>,
+    is_agent: i64,
+    agent_suspended: i64,
+    agent_max_ttl_secs: Option<i64>,
+    agent_allowed_resources: String,
     created_at: String,
     updated_at: String,
 }
@@ -735,6 +740,13 @@ impl TryFrom<ClientRow> for OAuthClient {
                     DomainError::Storage(format!("invalid post_logout_redirect_uris json: {e}"))
                 })?,
             backchannel_logout_uri: r.backchannel_logout_uri,
+            is_agent: r.is_agent != 0,
+            agent_suspended: r.agent_suspended != 0,
+            agent_max_ttl_secs: r.agent_max_ttl_secs,
+            agent_allowed_resources: serde_json::from_str(&r.agent_allowed_resources)
+                .map_err(|e| {
+                    DomainError::Storage(format!("invalid agent_allowed_resources json: {e}"))
+                })?,
             created_at: parse_dt(&r.created_at)?,
             updated_at: parse_dt(&r.updated_at)?,
         })
@@ -752,11 +764,13 @@ impl ClientRepository for SqliteStorage {
             .map_err(|e| DomainError::Internal(e.to_string()))?;
         let post_logout_redirect_uris = serde_json::to_string(&client.post_logout_redirect_uris)
             .map_err(|e| DomainError::Internal(e.to_string()))?;
+        let agent_allowed_resources = serde_json::to_string(&client.agent_allowed_resources)
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
 
         sqlx::query(
             "INSERT INTO oauth_clients
-             (id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, is_agent, agent_suspended, agent_max_ttl_secs, agent_allowed_resources, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(client.id.to_string())
         .bind(client.org_id.to_string())
@@ -771,6 +785,10 @@ impl ClientRepository for SqliteStorage {
         .bind(&client.public_key_pem)
         .bind(post_logout_redirect_uris)
         .bind(&client.backchannel_logout_uri)
+        .bind(if client.is_agent { 1_i64 } else { 0_i64 })
+        .bind(if client.agent_suspended { 1_i64 } else { 0_i64 })
+        .bind(client.agent_max_ttl_secs)
+        .bind(agent_allowed_resources)
         .bind(fmt_dt(client.created_at))
         .bind(fmt_dt(client.updated_at))
         .execute(&self.pool)
@@ -781,7 +799,7 @@ impl ClientRepository for SqliteStorage {
 
     async fn get_by_id(&self, id: OAuthClientRecordId) -> Result<Option<OAuthClient>, DomainError> {
         let row = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, is_agent, agent_suspended, agent_max_ttl_secs, agent_allowed_resources, created_at, updated_at
              FROM oauth_clients WHERE id = ?",
         )
         .bind(id.to_string())
@@ -793,7 +811,7 @@ impl ClientRepository for SqliteStorage {
 
     async fn get_by_client_id(&self, client_id: &str) -> Result<Option<OAuthClient>, DomainError> {
         let row = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, is_agent, agent_suspended, agent_max_ttl_secs, agent_allowed_resources, created_at, updated_at
              FROM oauth_clients WHERE client_id = ?",
         )
         .bind(client_id)
@@ -805,7 +823,7 @@ impl ClientRepository for SqliteStorage {
 
     async fn list_by_project(&self, project_id: ProjectId) -> Result<Vec<OAuthClient>, DomainError> {
         let rows = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, is_agent, agent_suspended, agent_max_ttl_secs, agent_allowed_resources, created_at, updated_at
              FROM oauth_clients WHERE project_id = ? ORDER BY created_at DESC",
         )
         .bind(project_id.to_string())
@@ -817,7 +835,7 @@ impl ClientRepository for SqliteStorage {
 
     async fn list_by_org(&self, org_id: OrgId) -> Result<Vec<OAuthClient>, DomainError> {
         let rows = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, is_agent, agent_suspended, agent_max_ttl_secs, agent_allowed_resources, created_at, updated_at
              FROM oauth_clients WHERE org_id = ? ORDER BY created_at DESC",
         )
         .bind(org_id.to_string())
@@ -836,10 +854,12 @@ impl ClientRepository for SqliteStorage {
             .map_err(|e| DomainError::Internal(e.to_string()))?;
         let post_logout_redirect_uris = serde_json::to_string(&client.post_logout_redirect_uris)
             .map_err(|e| DomainError::Internal(e.to_string()))?;
+        let agent_allowed_resources = serde_json::to_string(&client.agent_allowed_resources)
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
 
         let res = sqlx::query(
             "UPDATE oauth_clients
-             SET name = ?, client_secret_hash = ?, redirect_uris = ?, allowed_scopes = ?, grant_types = ?, public_key_pem = ?, post_logout_redirect_uris = ?, backchannel_logout_uri = ?, updated_at = ?
+             SET name = ?, client_secret_hash = ?, redirect_uris = ?, allowed_scopes = ?, grant_types = ?, public_key_pem = ?, post_logout_redirect_uris = ?, backchannel_logout_uri = ?, is_agent = ?, agent_suspended = ?, agent_max_ttl_secs = ?, agent_allowed_resources = ?, updated_at = ?
              WHERE id = ?",
         )
         .bind(&client.name)
@@ -850,6 +870,10 @@ impl ClientRepository for SqliteStorage {
         .bind(&client.public_key_pem)
         .bind(post_logout_redirect_uris)
         .bind(&client.backchannel_logout_uri)
+        .bind(if client.is_agent { 1_i64 } else { 0_i64 })
+        .bind(if client.agent_suspended { 1_i64 } else { 0_i64 })
+        .bind(client.agent_max_ttl_secs)
+        .bind(agent_allowed_resources)
         .bind(fmt_dt(client.updated_at))
         .bind(client.id.to_string())
         .execute(&self.pool)
@@ -885,6 +909,7 @@ struct AuthCodeRow {
     code_challenge: String,
     code_challenge_method: String,
     nonce: Option<String>,
+    resource: Option<String>,
     expires_at: String,
     used_at: Option<String>,
     created_at: String,
@@ -904,6 +929,7 @@ impl TryFrom<AuthCodeRow> for AuthorizationCode {
             code_challenge: r.code_challenge,
             code_challenge_method: r.code_challenge_method,
             nonce: r.nonce,
+            resource: r.resource,
             expires_at: parse_dt(&r.expires_at)?,
             used_at: r.used_at.as_deref().map(parse_dt).transpose()?,
             created_at: parse_dt(&r.created_at)?,
@@ -916,8 +942,8 @@ impl AuthCodeRepository for SqliteStorage {
     async fn create(&self, code: &AuthorizationCode) -> Result<(), DomainError> {
         sqlx::query(
             "INSERT INTO authorization_codes
-             (code_hash, client_id, user_id, org_id, redirect_uri, scope, code_challenge, code_challenge_method, nonce, expires_at, used_at, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (code_hash, client_id, user_id, org_id, redirect_uri, scope, code_challenge, code_challenge_method, nonce, resource, expires_at, used_at, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&code.code_hash)
         .bind(&code.client_id)
@@ -928,6 +954,7 @@ impl AuthCodeRepository for SqliteStorage {
         .bind(&code.code_challenge)
         .bind(&code.code_challenge_method)
         .bind(&code.nonce)
+        .bind(&code.resource)
         .bind(fmt_dt(code.expires_at))
         .bind(code.used_at.map(fmt_dt))
         .bind(fmt_dt(code.created_at))
@@ -939,7 +966,7 @@ impl AuthCodeRepository for SqliteStorage {
 
     async fn get_by_hash(&self, code_hash: &str) -> Result<Option<AuthorizationCode>, DomainError> {
         let row = sqlx::query_as::<_, AuthCodeRow>(
-            "SELECT code_hash, client_id, user_id, org_id, redirect_uri, scope, code_challenge, code_challenge_method, nonce, expires_at, used_at, created_at
+            "SELECT code_hash, client_id, user_id, org_id, redirect_uri, scope, code_challenge, code_challenge_method, nonce, resource, expires_at, used_at, created_at
              FROM authorization_codes WHERE code_hash = ?",
         )
         .bind(code_hash)

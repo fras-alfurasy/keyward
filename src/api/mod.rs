@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod agents;
 pub mod auth;
 pub mod enterprise;
 pub mod error;
@@ -39,10 +40,19 @@ pub fn build_router(core: CoreServices) -> Router {
         // Health & Readiness probes
         .route("/healthz", get(health::healthz))
         .route("/readyz", get(health::readyz))
-        // OIDC & OAuth 2.1 Discovery / JWKS
+        // OIDC, OAuth 2.1 & MCP Discovery / JWKS (RFC 8414, RFC 9728)
         .route("/.well-known/openid-configuration", get(oauth::discovery))
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(oauth::discovery),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(agents::protected_resource_metadata),
+        )
         .route("/.well-known/jwks.json", get(oauth::jwks))
-        // OAuth 2.1 & OIDC protocol endpoints
+        // OAuth 2.1, OIDC & RFC 7591 Dynamic Client Registration
+        .route("/oauth2/register", post(agents::dynamic_client_register))
         .route(
             "/oauth2/authorize",
             get(oauth::authorize_get).post(oauth::authorize_post),
@@ -150,6 +160,12 @@ pub fn build_router(core: CoreServices) -> Router {
             post(enterprise::create_my_pat).get(enterprise::list_my_pats),
         )
         .route("/auth/pats/{pat_id}", delete(enterprise::revoke_my_pat))
+        // Phase 9: User Self-Service Connected AI Agents
+        .route("/auth/agents", get(agents::list_my_agents))
+        .route(
+            "/auth/agents/{delegation_id}",
+            delete(agents::revoke_my_agent_delegation),
+        )
         .route(
             "/auth/passkeys/register/start",
             post(auth::passkey_register_start),
@@ -340,6 +356,24 @@ pub fn build_router(core: CoreServices) -> Router {
         )
         .route("/api/v1/saml/keys", get(protocols::list_saml_keys))
         .route("/api/v1/saml/keys/rotate", post(protocols::rotate_saml_key))
+        // Phase 9: AI Agents, MCP & Live Delegation Control Plane
+        .route("/api/v1/orgs/{org_id}/agents", get(agents::list_org_agents))
+        .route(
+            "/api/v1/orgs/{org_id}/agents/{client_record_id}/suspend",
+            post(agents::suspend_agent),
+        )
+        .route(
+            "/api/v1/orgs/{org_id}/agents/{client_record_id}/resume",
+            post(agents::resume_agent),
+        )
+        .route(
+            "/api/v1/orgs/{org_id}/delegations",
+            get(agents::list_org_delegations),
+        )
+        .route(
+            "/api/v1/delegations/{delegation_id}",
+            delete(agents::admin_revoke_delegation),
+        )
         // Headless-First Auth Flow State Machine API
         .route("/api/v1/flows/start", post(flows::start_flow))
         .route("/api/v1/flows/{flow_id}", get(flows::get_flow))

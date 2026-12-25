@@ -87,3 +87,4 @@ define_id!(LdapDirectoryId);
 define_id!(SamlKeyId);
 define_id!(SamlSpId);
 define_id!(SamlIdpId);
+define_id!(AgentDelegationId);

@@ -54,6 +54,25 @@ organizations:
               - profile
               - email
               - offline_access
+              - orders:read
+              - orders:create
             grant_types:
               - authorization_code
               - refresh_token
+          - client_id: novashop-ai-assistant
+            name: NovaShop AI Shopping Assistant
+            client_type: confidential
+            client_secret: novashop-agent-secret
+            is_agent: true
+            agent_max_ttl_secs: 300
+            agent_allowed_resources:
+              - http://localhost:3000/api
+              - http://127.0.0.1:3000/api
+            allowed_scopes:
+              - openid
+              - profile
+              - email
+              - orders:read
+              - orders:create
+            grant_types:
+              - urn:ietf:params:oauth:grant-type:token-exchange

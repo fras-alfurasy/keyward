@@ -33,6 +33,7 @@ mod phase5;
 mod phase6;
 mod phase7;
 mod phase8;
+mod phase9;
 
 static POSTGRES_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations/postgres");
 
@@ -669,6 +670,10 @@ struct ClientRow {
     public_key_pem: Option<String>,
     post_logout_redirect_uris: sqlx::types::Json<Vec<String>>,
     backchannel_logout_uri: Option<String>,
+    is_agent: bool,
+    agent_suspended: bool,
+    agent_max_ttl_secs: Option<i64>,
+    agent_allowed_resources: sqlx::types::Json<Vec<String>>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -691,6 +696,10 @@ impl TryFrom<ClientRow> for OAuthClient {
             public_key_pem: r.public_key_pem,
             post_logout_redirect_uris: r.post_logout_redirect_uris.0,
             backchannel_logout_uri: r.backchannel_logout_uri,
+            is_agent: r.is_agent,
+            agent_suspended: r.agent_suspended,
+            agent_max_ttl_secs: r.agent_max_ttl_secs,
+            agent_allowed_resources: r.agent_allowed_resources.0,
             created_at: r.created_at,
             updated_at: r.updated_at,
         })
@@ -702,8 +711,8 @@ impl ClientRepository for PostgresStorage {
     async fn create(&self, client: &OAuthClient) -> Result<(), DomainError> {
         sqlx::query(
             "INSERT INTO oauth_clients
-             (id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+             (id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, is_agent, agent_suspended, agent_max_ttl_secs, agent_allowed_resources, created_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)",
         )
         .bind(client.id.as_uuid())
         .bind(client.org_id.as_uuid())
@@ -718,6 +727,10 @@ impl ClientRepository for PostgresStorage {
         .bind(&client.public_key_pem)
         .bind(sqlx::types::Json(&client.post_logout_redirect_uris))
         .bind(&client.backchannel_logout_uri)
+        .bind(client.is_agent)
+        .bind(client.agent_suspended)
+        .bind(client.agent_max_ttl_secs)
+        .bind(sqlx::types::Json(&client.agent_allowed_resources))
         .bind(client.created_at)
         .bind(client.updated_at)
         .execute(&self.pool)
@@ -728,7 +741,7 @@ impl ClientRepository for PostgresStorage {
 
     async fn get_by_id(&self, id: OAuthClientRecordId) -> Result<Option<OAuthClient>, DomainError> {
         let row = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, is_agent, agent_suspended, agent_max_ttl_secs, agent_allowed_resources, created_at, updated_at
              FROM oauth_clients WHERE id = $1",
         )
         .bind(id.as_uuid())
@@ -740,7 +753,7 @@ impl ClientRepository for PostgresStorage {
 
     async fn get_by_client_id(&self, client_id: &str) -> Result<Option<OAuthClient>, DomainError> {
         let row = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, is_agent, agent_suspended, agent_max_ttl_secs, agent_allowed_resources, created_at, updated_at
              FROM oauth_clients WHERE client_id = $1",
         )
         .bind(client_id)
@@ -752,7 +765,7 @@ impl ClientRepository for PostgresStorage {
 
     async fn list_by_project(&self, project_id: ProjectId) -> Result<Vec<OAuthClient>, DomainError> {
         let rows = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, is_agent, agent_suspended, agent_max_ttl_secs, agent_allowed_resources, created_at, updated_at
              FROM oauth_clients WHERE project_id = $1 ORDER BY created_at DESC",
         )
         .bind(project_id.as_uuid())
@@ -764,7 +777,7 @@ impl ClientRepository for PostgresStorage {
 
     async fn list_by_org(&self, org_id: OrgId) -> Result<Vec<OAuthClient>, DomainError> {
         let rows = sqlx::query_as::<_, ClientRow>(
-            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, created_at, updated_at
+            "SELECT id, org_id, project_id, client_id, client_secret_hash, name, client_type, redirect_uris, allowed_scopes, grant_types, public_key_pem, post_logout_redirect_uris, backchannel_logout_uri, is_agent, agent_suspended, agent_max_ttl_secs, agent_allowed_resources, created_at, updated_at
              FROM oauth_clients WHERE org_id = $1 ORDER BY created_at DESC",
         )
         .bind(org_id.as_uuid())
@@ -777,8 +790,8 @@ impl ClientRepository for PostgresStorage {
     async fn update(&self, client: &OAuthClient) -> Result<(), DomainError> {
         let res = sqlx::query(
             "UPDATE oauth_clients
-             SET name = $1, client_secret_hash = $2, redirect_uris = $3, allowed_scopes = $4, grant_types = $5, public_key_pem = $6, post_logout_redirect_uris = $7, backchannel_logout_uri = $8, updated_at = $9
-             WHERE id = $10",
+             SET name = $1, client_secret_hash = $2, redirect_uris = $3, allowed_scopes = $4, grant_types = $5, public_key_pem = $6, post_logout_redirect_uris = $7, backchannel_logout_uri = $8, is_agent = $9, agent_suspended = $10, agent_max_ttl_secs = $11, agent_allowed_resources = $12, updated_at = $13
+             WHERE id = $14",
         )
         .bind(&client.name)
         .bind(&client.client_secret_hash)
@@ -788,6 +801,10 @@ impl ClientRepository for PostgresStorage {
         .bind(&client.public_key_pem)
         .bind(sqlx::types::Json(&client.post_logout_redirect_uris))
         .bind(&client.backchannel_logout_uri)
+        .bind(client.is_agent)
+        .bind(client.agent_suspended)
+        .bind(client.agent_max_ttl_secs)
+        .bind(sqlx::types::Json(&client.agent_allowed_resources))
         .bind(client.updated_at)
         .bind(client.id.as_uuid())
         .execute(&self.pool)
@@ -823,6 +840,7 @@ struct AuthCodeRow {
     code_challenge: String,
     code_challenge_method: String,
     nonce: Option<String>,
+    resource: Option<String>,
     expires_at: DateTime<Utc>,
     used_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
@@ -840,6 +858,7 @@ impl From<AuthCodeRow> for AuthorizationCode {
             code_challenge: r.code_challenge,
             code_challenge_method: r.code_challenge_method,
             nonce: r.nonce,
+            resource: r.resource,
             expires_at: r.expires_at,
             used_at: r.used_at,
             created_at: r.created_at,
@@ -852,8 +871,8 @@ impl AuthCodeRepository for PostgresStorage {
     async fn create(&self, code: &AuthorizationCode) -> Result<(), DomainError> {
         sqlx::query(
             "INSERT INTO authorization_codes
-             (code_hash, client_id, user_id, org_id, redirect_uri, scope, code_challenge, code_challenge_method, nonce, expires_at, used_at, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+             (code_hash, client_id, user_id, org_id, redirect_uri, scope, code_challenge, code_challenge_method, nonce, resource, expires_at, used_at, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
         )
         .bind(&code.code_hash)
         .bind(&code.client_id)
@@ -864,6 +883,7 @@ impl AuthCodeRepository for PostgresStorage {
         .bind(&code.code_challenge)
         .bind(&code.code_challenge_method)
         .bind(&code.nonce)
+        .bind(&code.resource)
         .bind(code.expires_at)
         .bind(code.used_at)
         .bind(code.created_at)
@@ -875,7 +895,7 @@ impl AuthCodeRepository for PostgresStorage {
 
     async fn get_by_hash(&self, code_hash: &str) -> Result<Option<AuthorizationCode>, DomainError> {
         let row = sqlx::query_as::<_, AuthCodeRow>(
-            "SELECT code_hash, client_id, user_id, org_id, redirect_uri, scope, code_challenge, code_challenge_method, nonce, expires_at, used_at, created_at
+            "SELECT code_hash, client_id, user_id, org_id, redirect_uri, scope, code_challenge, code_challenge_method, nonce, resource, expires_at, used_at, created_at
              FROM authorization_codes WHERE code_hash = $1",
         )
         .bind(code_hash)

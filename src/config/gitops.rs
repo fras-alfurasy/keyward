@@ -116,6 +116,12 @@ pub struct ClientSpec {
     pub post_logout_redirect_uris: Vec<String>,
     #[serde(default)]
     pub backchannel_logout_uri: Option<String>,
+    #[serde(default)]
+    pub is_agent: bool,
+    #[serde(default)]
+    pub agent_max_ttl_secs: Option<i64>,
+    #[serde(default)]
+    pub agent_allowed_resources: Vec<String>,
 }
 
 fn default_scopes() -> Vec<String> {

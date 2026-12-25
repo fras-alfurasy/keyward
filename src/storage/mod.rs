@@ -7,8 +7,8 @@ pub mod sqlite;
 
 use crate::domain::error::DomainError;
 use crate::storage::traits::{
-    AuditLogRepository, AuthCodeRepository, AuthFlowRepository, ClientRepository,
-    DeviceCodeRepository, GroupRepository, HealthRepository, IdpRepository,
+    AgentDelegationRepository, AuditLogRepository, AuthCodeRepository, AuthFlowRepository,
+    ClientRepository, DeviceCodeRepository, GroupRepository, HealthRepository, IdpRepository,
     LdapDirectoryRepository, OrgDomainRepository, OrgPolicyRepository, OrgRepository,
     OutboxRepository, PasskeyRepository, PatRepository, PermissionRepository, ProjectRepository,
     RefreshTokenRepository, RoleRepository, SamlRepository, ScimTokenRepository,
@@ -48,6 +48,7 @@ pub struct Storage {
     pub scim_tokens: Arc<dyn ScimTokenRepository>,
     pub ldap_directories: Arc<dyn LdapDirectoryRepository>,
     pub saml: Arc<dyn SamlRepository>,
+    pub agent_delegations: Arc<dyn AgentDelegationRepository>,
 }
 
 impl Storage {
@@ -103,6 +104,7 @@ impl Storage {
             + ScimTokenRepository
             + LdapDirectoryRepository
             + SamlRepository
+            + AgentDelegationRepository
             + 'static,
     {
         Self {
@@ -133,7 +135,8 @@ impl Storage {
             device_codes: backend.clone(),
             scim_tokens: backend.clone(),
             ldap_directories: backend.clone(),
-            saml: backend,
+            saml: backend.clone(),
+            agent_delegations: backend,
         }
     }
 }

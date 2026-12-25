@@ -8,15 +8,17 @@ use crate::domain::federation::{
 };
 use crate::domain::hook::{HookType, WasmHook};
 use crate::domain::ids::{
-    BackupCodeId, DeviceCodeId, FlowId, GroupId, IdpId, LdapDirectoryId, OAuthClientRecordId,
-    OrgDomainId, OrgId, PasskeyRecordId, PatId, PermissionId, ProjectId, RefreshTokenId, RoleId,
-    SamlIdpId, SamlSpId, ScimTokenId, SessionId, TokenFamilyId, UserId, VerificationTokenId,
-    WasmHookId, WebAuthnChallengeId, WebhookId,
+    AgentDelegationId, BackupCodeId, DeviceCodeId, FlowId, GroupId, IdpId, LdapDirectoryId,
+    OAuthClientRecordId, OrgDomainId, OrgId, PasskeyRecordId, PatId, PermissionId, ProjectId,
+    RefreshTokenId, RoleId, SamlIdpId, SamlSpId, ScimTokenId, SessionId, TokenFamilyId, UserId,
+    VerificationTokenId, WasmHookId, WebAuthnChallengeId, WebhookId,
 };
 use crate::domain::lifecycle::{
     OutboxMessage, TokenPurpose, VerificationToken, WebhookDelivery, WebhookEndpoint,
 };
-use crate::domain::oauth::{AuthorizationCode, OAuthClient, RefreshToken, SigningKeyRecord};
+use crate::domain::oauth::{
+    AgentDelegation, AuthorizationCode, OAuthClient, RefreshToken, SigningKeyRecord,
+};
 use crate::domain::org::{Organization, Project};
 use crate::domain::policy::{OrgDomain, OrgPolicy, PersonalAccessToken};
 use crate::domain::rbac::{
@@ -499,4 +501,43 @@ pub trait SamlRepository: Send + Sync {
         org_id: OrgId,
     ) -> Result<Vec<SamlIdentityProvider>, DomainError>;
     async fn delete_idp(&self, id: SamlIdpId) -> Result<bool, DomainError>;
+}
+
+#[async_trait]
+pub trait AgentDelegationRepository: Send + Sync {
+    async fn create(&self, delegation: &AgentDelegation) -> Result<(), DomainError>;
+    async fn get_by_id(
+        &self,
+        id: AgentDelegationId,
+    ) -> Result<Option<AgentDelegation>, DomainError>;
+    async fn get_by_jti(&self, token_jti: &str) -> Result<Option<AgentDelegation>, DomainError>;
+    async fn list_by_org(
+        &self,
+        org_id: OrgId,
+        limit: i64,
+    ) -> Result<Vec<AgentDelegation>, DomainError>;
+    async fn list_by_user(
+        &self,
+        user_id: UserId,
+        limit: i64,
+    ) -> Result<Vec<AgentDelegation>, DomainError>;
+    async fn revoke(
+        &self,
+        id: AgentDelegationId,
+        revoked_at: DateTime<Utc>,
+        revoked_by: &str,
+    ) -> Result<bool, DomainError>;
+    async fn revoke_by_user_and_id(
+        &self,
+        user_id: UserId,
+        id: AgentDelegationId,
+        revoked_at: DateTime<Utc>,
+    ) -> Result<bool, DomainError>;
+    async fn revoke_all_for_agent(
+        &self,
+        org_id: OrgId,
+        agent_client_id: &str,
+        revoked_at: DateTime<Utc>,
+        revoked_by: &str,
+    ) -> Result<u64, DomainError>;
 }

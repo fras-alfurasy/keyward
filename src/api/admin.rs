@@ -583,6 +583,11 @@ pub struct CreateClientRequest {
     #[serde(default)]
     pub post_logout_redirect_uris: Vec<String>,
     pub backchannel_logout_uri: Option<String>,
+    #[serde(default)]
+    pub is_agent: bool,
+    pub agent_max_ttl_secs: Option<i64>,
+    #[serde(default)]
+    pub agent_allowed_resources: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -602,6 +607,10 @@ pub struct UpdateClientRequest {
     pub public_key_pem: Option<String>,
     pub post_logout_redirect_uris: Option<Vec<String>>,
     pub backchannel_logout_uri: Option<String>,
+    pub is_agent: Option<bool>,
+    pub agent_suspended: Option<bool>,
+    pub agent_max_ttl_secs: Option<i64>,
+    pub agent_allowed_resources: Option<Vec<String>>,
 }
 
 pub async fn create_client(
@@ -674,6 +683,10 @@ pub async fn create_client(
             .backchannel_logout_uri
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty()),
+        is_agent: req.is_agent,
+        agent_suspended: false,
+        agent_max_ttl_secs: req.agent_max_ttl_secs.map(|v| v.clamp(30, 900)),
+        agent_allowed_resources: req.agent_allowed_resources,
         created_at: now,
         updated_at: now,
     };
@@ -767,6 +780,18 @@ pub async fn update_client(
     if let Some(bcl) = req.backchannel_logout_uri {
         let trimmed = bcl.trim().to_string();
         client.backchannel_logout_uri = (!trimmed.is_empty()).then_some(trimmed);
+    }
+    if let Some(is_agent) = req.is_agent {
+        client.is_agent = is_agent;
+    }
+    if let Some(suspended) = req.agent_suspended {
+        client.agent_suspended = suspended;
+    }
+    if let Some(ttl) = req.agent_max_ttl_secs {
+        client.agent_max_ttl_secs = Some(ttl.clamp(30, 900));
+    }
+    if let Some(resources) = req.agent_allowed_resources {
+        client.agent_allowed_resources = resources;
     }
     client.updated_at = Utc::now();
     core.storage.clients.update(&client).await?;

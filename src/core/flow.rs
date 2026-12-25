@@ -45,6 +45,8 @@ pub struct FlowOAuthInput {
     pub nonce: Option<String>,
     pub code_challenge: Option<String>,
     pub code_challenge_method: Option<String>,
+    #[serde(default)]
+    pub resource: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -165,6 +167,7 @@ impl FlowService {
                 nonce: oauth_in.nonce,
                 code_challenge: oauth_in.code_challenge,
                 code_challenge_method: oauth_in.code_challenge_method,
+                resource: oauth_in.resource,
             };
             let validated = self.oidc.validate_authorize_request(&params).await?;
             if validated.org_id != org.id {

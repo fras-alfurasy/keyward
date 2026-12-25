@@ -11,6 +11,10 @@ A complete, zero-dependency Node.js + modern storefront example showing how a re
   - `shopper@novashop.test` (`Shopper123!`, role `customer`, permission `orders:create`): browse, checkout, view own orders; receives `403 Forbidden` on Store Manager APIs
   - `manager@novashop.test` (`Manager123!`, role `store-admin`, permissions `orders:create`, `orders:read_all`, `products:manage`): unlocks Store Manager to publish/restock/delete products and view all customer orders
   - **Self-Service Sign-Up**: click **Sign in with Keyward** → **Create an account** to register a brand-new shopper account directly on Keyward
+- **AI Shopping Assistant (RFC 8693 + RFC 8707 + Live Kill Switch)**:
+  - Open the **AI Assistant** tab after signing in.
+  - Delegate either **Browse & Read Only** (`orders:read`) or **Shop & Checkout on My Behalf** (`orders:read orders:create`) via Keyward's real RFC 8693 token exchange (`novashop-ai-assistant`), scoped to RFC 8707 resource `http://localhost:3000/api`.
+  - Test **RFC 8693 Scope Narrowing** (`403` when read-only assistant tries to buy), **Orders with `act` attribution** (when checkout is delegated), and Keyward's real-time **Per-Agent Kill Switch** (in Keyward Admin → **AI Agents & MCP**) or **Connected AI Agents** revocation (in Keyward `/login`)!
 - **Rotating Refresh Tokens** (test live rotation inside the **Identity Inspector** drawer)
 - **OIDC RP-Initiated Logout** (`/auth/logout` → Keyward `/oauth2/logout`) clearing both NovaShop and Keyward sessions
 

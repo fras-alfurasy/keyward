@@ -80,6 +80,18 @@
         <span class="nav-count" id="count-clients">—</span>
       </button>
 
+      <button class="nav-item" type="button" data-tab="agents">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="11" width="18" height="10" rx="2" />
+          <circle cx="12" cy="5" r="2" />
+          <path d="M12 7v4" />
+          <line x1="8" y1="16" x2="8" y2="16" />
+          <line x1="16" y1="16" x2="16" y2="16" />
+        </svg>
+        <span class="nav-label">AI Agents &amp; MCP</span>
+        <span class="nav-count" id="count-agents">—</span>
+      </button>
+
       <button class="nav-item" type="button" data-tab="audit">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
@@ -737,6 +749,98 @@
                     </tr>
                   </thead>
                   <tbody id="clients-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== TAB: AI AGENTS & MCP ==================== -->
+        <section id="tab-agents" class="hidden">
+          <div class="page-header">
+            <div>
+              <h1>AI Agents &amp; MCP Identity</h1>
+              <p>RFC 8693 scoped delegation, nested <code>act</code> chains, RFC 7591 Dynamic Client Registration, RFC 8707 Resource Indicators, and instant per-agent kill switches.</p>
+            </div>
+            <div class="header-actions">
+              <button class="btn btn-secondary btn-sm" id="btn-refresh-agents" type="button">Refresh Live State</button>
+              <button class="btn btn-primary btn-sm" id="btn-new-agent" type="button">+ Register AI Agent</button>
+            </div>
+          </div>
+
+          <div class="kpi-grid" style="margin-bottom:20px;">
+            <div class="kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Registered AI Agents</span><span class="badge purple">MCP / RFC 8693</span></div>
+              <div class="kpi-value" id="kpi-agents-total">0</div>
+              <div class="kpi-sub">Scoped agent clients in active org</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Active Delegations</span><span class="badge ok">Live</span></div>
+              <div class="kpi-value" id="kpi-delegations-active">0</div>
+              <div class="kpi-sub">Human-authorized agent tokens currently valid</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Suspended (Kill Switch)</span><span class="badge danger">Blocked</span></div>
+              <div class="kpi-value" id="kpi-agents-suspended">0</div>
+              <div class="kpi-sub">Blocked at token exchange &amp; introspection</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-top"><span class="kpi-label">MCP Discovery</span><span class="badge">RFC 9728 / 7591</span></div>
+              <div class="kpi-value" style="font-size:13px;font-family:var(--mono);line-height:1.6;">
+                /.well-known/oauth-protected-resource<br/>/oauth2/register
+              </div>
+              <div class="kpi-sub">Ready for MCP servers &amp; autonomous agents</div>
+            </div>
+          </div>
+
+          <div class="secret-reveal hidden" id="agent-secret-box">
+            <strong>Copy AI Agent Client Secret Now (shown once)</strong>
+            <pre id="agent-secret-pre"></pre>
+          </div>
+
+          <div class="panel" style="margin-bottom:20px;">
+            <div class="panel-head">
+              <h2>Registered AI Agents &amp; Kill Switch</h2>
+              <span class="badge" id="agents-total-badge">0 agents</span>
+            </div>
+            <div class="panel-body flush">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Agent</th>
+                      <th>Client ID</th>
+                      <th>Max TTL &amp; Resources (RFC 8707)</th>
+                      <th>Active Delegations</th>
+                      <th>Status</th>
+                      <th class="align-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="agents-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Live Delegation Chains (RFC 8693)</h2>
+              <span class="badge" id="delegations-total-badge">0 delegations</span>
+            </div>
+            <div class="panel-body flush">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Human Principal (<code>sub</code>)</th>
+                      <th>Actor Chain (<code>act</code>)</th>
+                      <th>Delegated Scopes &amp; Resource</th>
+                      <th>Expires</th>
+                      <th>Status</th>
+                      <th class="align-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="delegations-tbody"></tbody>
                 </table>
               </div>
             </div>

@@ -33,6 +33,7 @@ pub struct AuthorizeQuery {
     pub nonce: Option<String>,
     pub code_challenge: Option<String>,
     pub code_challenge_method: Option<String>,
+    pub resource: Option<String>,
     pub prompt: Option<String>,
 }
 
@@ -46,6 +47,7 @@ pub struct AuthorizeForm {
     pub nonce: Option<String>,
     pub code_challenge: Option<String>,
     pub code_challenge_method: Option<String>,
+    pub resource: Option<String>,
     pub csrf_token: Option<String>,
     pub approve: Option<bool>,
 }
@@ -64,6 +66,7 @@ pub async fn authorize_get(
         nonce: query.nonce,
         code_challenge: query.code_challenge,
         code_challenge_method: query.code_challenge_method,
+        resource: query.resource,
     };
 
     let validated = core.oidc.validate_authorize_request(&params).await?;
@@ -116,6 +119,9 @@ pub async fn authorize_get(
         if let Some(nc) = &validated.nonce {
             login_qs.push(("nonce", nc.clone()));
         }
+        if let Some(res) = &validated.resource {
+            login_qs.push(("resource", res.clone()));
+        }
         let encoded = serde_urlencoded::to_string(&login_qs).unwrap_or_default();
         return Ok(Redirect::to(&format!("/login?{encoded}")).into_response());
     }
@@ -164,6 +170,7 @@ pub async fn authorize_post(
         nonce: form.nonce,
         code_challenge: form.code_challenge,
         code_challenge_method: form.code_challenge_method,
+        resource: form.resource,
     };
 
     let validated = core.oidc.validate_authorize_request(&params).await?;

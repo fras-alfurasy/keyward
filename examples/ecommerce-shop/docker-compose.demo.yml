@@ -34,4 +34,6 @@ services:
       KEYWARD_ORG_SLUG: novashop
       KEYWARD_CLIENT_ID: novashop-web
       KEYWARD_CLIENT_SECRET: novashop-dev-secret
+      KEYWARD_AGENT_CLIENT_ID: novashop-ai-assistant
+      KEYWARD_AGENT_CLIENT_SECRET: novashop-agent-secret
       KEYWARD_ADMIN_API_KEY: ${KEYWARD_ADMIN_API_KEY:-dev-admin-secret}

@@ -9,8 +9,12 @@ use crate::core::wasm::WasmRunner;
 use crate::domain::audit::AuditLogEntry;
 use crate::domain::error::DomainError;
 use crate::domain::federation::{DeviceCodeRecord, DeviceCodeStatus};
-use crate::domain::ids::{DeviceCodeId, OrgId, RefreshTokenId, SessionId, TokenFamilyId, UserId};
-use crate::domain::oauth::{AuthorizationCode, ClientType, OAuthClient, RefreshToken};
+use crate::domain::ids::{
+    AgentDelegationId, DeviceCodeId, OrgId, RefreshTokenId, SessionId, TokenFamilyId, UserId,
+};
+use crate::domain::oauth::{
+    AgentDelegation, AuthorizationCode, ClientType, OAuthClient, RefreshToken,
+};
 use crate::storage::Storage;
 use base64::Engine;
 use chrono::{Duration, Utc};
@@ -55,6 +59,7 @@ pub struct AuthorizeParams {
     pub nonce: Option<String>,
     pub code_challenge: Option<String>,
     pub code_challenge_method: Option<String>,
+    pub resource: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -68,6 +73,8 @@ pub struct ValidatedAuthorizeRequest {
     pub nonce: Option<String>,
     pub code_challenge: String,
     pub code_challenge_method: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<String>,
 }
 
 /// RFC 8693 §4.1 Actor (`act`) claim representing delegated machine/AI agent identity.
@@ -214,8 +221,10 @@ impl OidcService {
             "jwks_uri": format!("{issuer}/.well-known/jwks.json"),
             "revocation_endpoint": format!("{issuer}/oauth2/revoke"),
             "introspection_endpoint": format!("{issuer}/oauth2/introspect"),
+            "registration_endpoint": format!("{issuer}/oauth2/register"),
             "device_authorization_endpoint": format!("{issuer}/oauth2/device_authorization"),
             "end_session_endpoint": format!("{issuer}/oauth2/logout"),
+            "resource_indicators_supported": true,
             "backchannel_logout_supported": true,
             "backchannel_logout_session_supported": true,
             "response_types_supported": ["code"],
@@ -275,6 +284,12 @@ impl OidcService {
             .await?
             .ok_or_else(|| DomainError::InvalidClient("unknown client_id".to_string()))?;
 
+        if client.agent_suspended {
+            return Err(DomainError::AccessDenied(
+                "client/agent is currently suspended by administrator".to_string(),
+            ));
+        }
+
         if !client.supports_grant("authorization_code") {
             return Err(DomainError::UnauthorizedClient(
                 "client is not authorized for authorization_code grant".to_string(),
@@ -286,6 +301,20 @@ impl OidcService {
                 "redirect_uri is not registered for this client".to_string(),
             ));
         }
+
+        let validated_resource = match params.resource.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(res_uri) => {
+                validate_resource_uri(res_uri)?;
+                if !client.allows_resource(res_uri) {
+                    return Err(DomainError::AccessDenied(format!(
+                        "resource '{res_uri}' is not allowed for client '{}'",
+                        client.client_id
+                    )));
+                }
+                Some(res_uri.to_string())
+            }
+            None => None,
+        };
 
         // OAuth 2.1 invariant: mandatory PKCE with S256 only.
         let method = params.code_challenge_method.as_deref().unwrap_or("");
@@ -312,6 +341,7 @@ impl OidcService {
             nonce: params.nonce.clone(),
             code_challenge: challenge.to_string(),
             code_challenge_method: "S256".to_string(),
+            resource: validated_resource,
         })
     }
 
@@ -342,6 +372,7 @@ impl OidcService {
             code_challenge: req.code_challenge.clone(),
             code_challenge_method: req.code_challenge_method.clone(),
             nonce: req.nonce.clone(),
+            resource: req.resource.clone(),
             expires_at,
             used_at: None,
             created_at: now,
@@ -630,7 +661,7 @@ impl OidcService {
             .issue_user_access_token(
                 &user.id.to_string(),
                 client,
-                None,
+                code.resource.as_deref(),
                 &code.scope,
                 access.roles.clone(),
                 access.permissions.clone(),
@@ -800,6 +831,24 @@ impl OidcService {
         audience: Option<&str>,
         meta: RequestMeta,
     ) -> Result<TokenResponse, DomainError> {
+        if agent_client.agent_suspended {
+            return Err(DomainError::AccessDenied(
+                "AI agent is currently suspended by administrator".to_string(),
+            ));
+        }
+
+        if let Some(aud) = audience.map(str::trim).filter(|s| !s.is_empty()) {
+            if aud.contains("://") {
+                validate_resource_uri(aud)?;
+            }
+            if !agent_client.allows_resource(aud) {
+                return Err(DomainError::AccessDenied(format!(
+                    "target resource/audience '{aud}' is not allowed for AI agent '{}'",
+                    agent_client.client_id
+                )));
+            }
+        }
+
         if agent_client.client_type != ClientType::Confidential {
             return Err(DomainError::UnauthorizedClient(
                 "token-exchange grant requires a confidential client".to_string(),
@@ -895,8 +944,13 @@ impl OidcService {
             )
             .await?;
 
-        let access_token = self
-            .issue_user_access_token(
+        let ttl_secs = agent_client
+            .agent_max_ttl_secs
+            .map(|cap| (cap.clamp(30, 900) as u64).min(self.config.tokens.access_token_ttl_secs))
+            .unwrap_or(self.config.tokens.access_token_ttl_secs);
+
+        let (access_token, token_jti, token_exp) = self
+            .issue_user_access_token_with_meta(
                 &subject_claims.sub,
                 agent_client,
                 audience,
@@ -905,8 +959,27 @@ impl OidcService {
                 subject_claims.permissions.clone(),
                 Some(actor_claim.clone()),
                 custom_claims,
+                Some(ttl_secs),
             )
             .await?;
+
+        if let Ok(human_user_id) = subject_claims.sub.parse::<UserId>() {
+            let delegation = AgentDelegation {
+                id: AgentDelegationId::new(),
+                org_id: agent_client.org_id,
+                user_id: human_user_id,
+                agent_client_id: agent_client.client_id.clone(),
+                token_jti,
+                scope: delegated_scope_str.clone(),
+                resource: audience.map(str::to_string),
+                actor_chain: serde_json::to_value(&actor_claim).unwrap_or_else(|_| json!({})),
+                expires_at: token_exp,
+                revoked_at: None,
+                revoked_by: None,
+                created_at: Utc::now(),
+            };
+            self.storage.agent_delegations.create(&delegation).await?;
+        }
 
         self.metrics.record_token_issued("token_exchange", "ok");
         self.audit
@@ -923,6 +996,7 @@ impl OidcService {
                         "subject_scopes": subject_scopes,
                         "delegated_scopes": delegated_scopes,
                         "audience": audience.unwrap_or(&agent_client.client_id),
+                        "expires_in": ttl_secs,
                     }),
                 )
                 .with_request_context(meta.ip_address, meta.user_agent),
@@ -932,7 +1006,7 @@ impl OidcService {
         Ok(TokenResponse {
             access_token,
             token_type: "Bearer",
-            expires_in: self.config.tokens.access_token_ttl_secs,
+            expires_in: ttl_secs,
             scope: delegated_scope_str,
             issued_token_type: Some(TOKEN_TYPE_ACCESS_TOKEN),
             refresh_token: None,
@@ -1210,6 +1284,20 @@ impl OidcService {
 
         if let Ok(claims) = self.keys.verify_jwt::<AccessTokenClaims>(raw_token, &issuer).await {
             if claims.token_use == "access" {
+                if claims.act.is_some() && !self.is_agent_delegation_active(&claims).await? {
+                    return Ok(IntrospectResponse {
+                        active: false,
+                        scope: None,
+                        client_id: None,
+                        sub: None,
+                        iss: None,
+                        exp: None,
+                        iat: None,
+                        token_type: None,
+                        org_id: None,
+                        act: None,
+                    });
+                }
                 return Ok(IntrospectResponse {
                     active: true,
                     scope: Some(claims.scope),
@@ -1370,6 +1458,28 @@ impl OidcService {
         })
     }
 
+    async fn is_agent_delegation_active(
+        &self,
+        claims: &AccessTokenClaims,
+    ) -> Result<bool, DomainError> {
+        if let Some(client) = self.storage.clients.get_by_client_id(&claims.client_id).await? {
+            if client.agent_suspended {
+                return Ok(false);
+            }
+        }
+        if let Some(delegation) = self
+            .storage
+            .agent_delegations
+            .get_by_jti(&claims.jti)
+            .await?
+        {
+            if delegation.revoked_at.is_some() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub async fn verify_access_token(&self, token: &str) -> Result<AccessTokenClaims, DomainError> {
         let issuer = self.config.issuer();
         let claims = self
@@ -1378,6 +1488,11 @@ impl OidcService {
             .await?;
         if claims.token_use != "access" {
             return Err(DomainError::Unauthorized("invalid token type".to_string()));
+        }
+        if claims.act.is_some() && !self.is_agent_delegation_active(&claims).await? {
+            return Err(DomainError::Unauthorized(
+                "delegated AI agent token has been revoked or agent is suspended".to_string(),
+            ));
         }
         Ok(claims)
     }
@@ -1394,15 +1509,46 @@ impl OidcService {
         act: Option<ActorClaim>,
         extra: Map<String, Value>,
     ) -> Result<String, DomainError> {
+        let (jwt, _, _) = self
+            .issue_user_access_token_with_meta(
+                sub,
+                client,
+                audience,
+                scope,
+                roles,
+                permissions,
+                act,
+                extra,
+                None,
+            )
+            .await?;
+        Ok(jwt)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn issue_user_access_token_with_meta(
+        &self,
+        sub: &str,
+        client: &OAuthClient,
+        audience: Option<&str>,
+        scope: &str,
+        roles: Vec<String>,
+        permissions: Vec<String>,
+        act: Option<ActorClaim>,
+        extra: Map<String, Value>,
+        ttl_override: Option<u64>,
+    ) -> Result<(String, String, chrono::DateTime<Utc>), DomainError> {
         let now = Utc::now();
-        let exp = now + Duration::seconds(self.config.tokens.access_token_ttl_secs as i64);
+        let ttl = ttl_override.unwrap_or(self.config.tokens.access_token_ttl_secs);
+        let exp = now + Duration::seconds(ttl as i64);
+        let jti = Uuid::now_v7().to_string();
         let claims = AccessTokenClaims {
             iss: self.config.issuer(),
             sub: sub.to_string(),
             aud: audience.unwrap_or(&client.client_id).to_string(),
             exp: exp.timestamp(),
             iat: now.timestamp(),
-            jti: Uuid::now_v7().to_string(),
+            jti: jti.clone(),
             client_id: client.client_id.clone(),
             org_id: client.org_id.to_string(),
             scope: scope.to_string(),
@@ -1412,7 +1558,8 @@ impl OidcService {
             act,
             extra,
         };
-        self.keys.sign_jwt(&claims).await
+        let jwt = self.keys.sign_jwt(&claims).await?;
+        Ok((jwt, jti, exp))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1982,6 +2129,23 @@ pub fn parse_scope_list(scope: Option<&str>) -> Vec<String> {
         }
     }
     out
+}
+
+fn validate_resource_uri(resource: &str) -> Result<(), DomainError> {
+    let parsed = Url::parse(resource).map_err(|e| {
+        DomainError::InvalidRequest(format!("invalid RFC 8707 resource URI '{resource}': {e}"))
+    })?;
+    if !matches!(parsed.scheme(), "https" | "http") || parsed.host_str().is_none() {
+        return Err(DomainError::InvalidRequest(format!(
+            "RFC 8707 resource URI '{resource}' must be an absolute http/https URI"
+        )));
+    }
+    if parsed.fragment().is_some() {
+        return Err(DomainError::InvalidRequest(format!(
+            "RFC 8707 resource URI '{resource}' must not contain a fragment component"
+        )));
+    }
+    Ok(())
 }
 
 fn build_redirect_with_code(

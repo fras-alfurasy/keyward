@@ -23,6 +23,8 @@ const KEYWARD_PUBLIC_URL = (process.env.KEYWARD_PUBLIC_URL || "http://localhost:
 const KEYWARD_INTERNAL_URL = (process.env.KEYWARD_INTERNAL_URL || KEYWARD_PUBLIC_URL).replace(/\/$/, "");
 const KEYWARD_CLIENT_ID = process.env.KEYWARD_CLIENT_ID || "novashop-web";
 const KEYWARD_CLIENT_SECRET = process.env.KEYWARD_CLIENT_SECRET || "novashop-dev-secret";
+const KEYWARD_AGENT_CLIENT_ID = process.env.KEYWARD_AGENT_CLIENT_ID || "novashop-ai-assistant";
+const KEYWARD_AGENT_CLIENT_SECRET = process.env.KEYWARD_AGENT_CLIENT_SECRET || "novashop-agent-secret";
 const KEYWARD_ORG_SLUG = process.env.KEYWARD_ORG_SLUG || "novashop";
 const KEYWARD_ADMIN_API_KEY = process.env.KEYWARD_ADMIN_API_KEY || "dev-admin-secret";
 const AUTO_SEED_DEMO_USERS = process.env.AUTO_SEED_DEMO_USERS !== "false";
@@ -271,8 +273,8 @@ async function verifyKeywardJwt(token) {
   return { header, payload };
 }
 
-async function exchangeToken(formParams) {
-  const basic = Buffer.from(`${KEYWARD_CLIENT_ID}:${KEYWARD_CLIENT_SECRET}`).toString("base64");
+async function exchangeToken(formParams, clientId = KEYWARD_CLIENT_ID, clientSecret = KEYWARD_CLIENT_SECRET) {
+  const basic = Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
   const res = await fetch(`${KEYWARD_INTERNAL_URL}/oauth2/token`, {
     method: "POST",
     headers: {
@@ -289,9 +291,28 @@ async function exchangeToken(formParams) {
     throw new Error(`Keyward /oauth2/token returned non-JSON (HTTP ${res.status}): ${text}`);
   }
   if (!res.ok) {
-    throw new Error(json.error_description || json.error || `Token request failed (HTTP ${res.status})`);
+    const err = new Error(json.error_description || json.error || `Token request failed (HTTP ${res.status})`);
+    err.status = res.status;
+    err.oauthError = json.error;
+    throw err;
   }
   return json;
+}
+
+async function introspectToken(rawToken) {
+  const basic = Buffer.from(`${KEYWARD_CLIENT_ID}:${KEYWARD_CLIENT_SECRET}`).toString("base64");
+  const res = await fetch(`${KEYWARD_INTERNAL_URL}/oauth2/introspect`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Authorization: `Basic ${basic}`,
+    },
+    body: new URLSearchParams({ token: rawToken }).toString(),
+  });
+  if (!res.ok) {
+    throw new Error(`Keyward /oauth2/introspect failed (HTTP ${res.status})`);
+  }
+  return res.json();
 }
 
 async function fetchUserInfo(accessToken) {
@@ -492,9 +513,11 @@ async function bootstrapDemoAccounts() {
       }
     }
 
-    // 5. Ensure OAuth client exists
+    // 5. Ensure OAuth web client + AI Agent client exist
     let clientsRes = await adminApi("GET", `/api/v1/projects/${project.id}/clients`);
-    let client = (clientsRes.data || []).find((c) => c.client_id === KEYWARD_CLIENT_ID);
+    let existingClients = Array.isArray(clientsRes.data) ? clientsRes.data : [];
+    let client = existingClients.find((c) => c.client_id === KEYWARD_CLIENT_ID);
+    const webScopes = ["openid", "profile", "email", "offline_access", "orders:read", "orders:create"];
     if (!client) {
       await adminApi("POST", `/api/v1/projects/${project.id}/clients`, {
         client_id: KEYWARD_CLIENT_ID,
@@ -507,8 +530,24 @@ async function bootstrapDemoAccounts() {
           "http://127.0.0.1:3000/callback",
         ],
         post_logout_redirect_uris: [APP_URL, "http://localhost:3000", "http://127.0.0.1:3000"],
-        allowed_scopes: ["openid", "profile", "email", "offline_access"],
+        allowed_scopes: webScopes,
         grant_types: ["authorization_code", "refresh_token"],
+      });
+    } else if (!Array.isArray(client.allowed_scopes) || !client.allowed_scopes.includes("orders:create")) {
+      await adminApi("PUT", `/api/v1/clients/${client.id}`, { allowed_scopes: webScopes });
+    }
+
+    let agentClient = existingClients.find((c) => c.client_id === KEYWARD_AGENT_CLIENT_ID);
+    if (!agentClient) {
+      await adminApi("POST", `/api/v1/projects/${project.id}/clients`, {
+        client_id: KEYWARD_AGENT_CLIENT_ID,
+        name: "NovaShop AI Shopping Assistant",
+        client_type: "confidential",
+        is_agent: true,
+        agent_max_ttl_secs: 300,
+        agent_allowed_resources: [`${APP_URL}/api`, "http://localhost:3000/api", "http://127.0.0.1:3000/api"],
+        allowed_scopes: ["openid", "profile", "email", "orders:read", "orders:create"],
+        grant_types: ["urn:ietf:params:oauth:grant-type:token-exchange"],
       });
     }
 
@@ -655,7 +694,7 @@ async function handleRequest(req, res) {
         response_type: "code",
         client_id: KEYWARD_CLIENT_ID,
         redirect_uri: `${APP_URL}/callback`,
-        scope: "openid profile email offline_access",
+        scope: "openid profile email offline_access orders:read orders:create",
         state,
         nonce,
         code_challenge: challenge,
@@ -777,6 +816,276 @@ async function handleRequest(req, res) {
           rotated_count: session.rotatedCount || 0,
           jwks_verified: true,
         },
+        ai_agent: session.agentDelegation
+          ? {
+              active: Date.now() < session.agentDelegation.expiresAt,
+              mode: session.agentDelegation.mode,
+              agent_client_id: KEYWARD_AGENT_CLIENT_ID,
+              scope: session.agentDelegation.scope,
+              resource: session.agentDelegation.resource,
+              expires_at: session.agentDelegation.expiresAt,
+              claims: session.agentDelegation.claims,
+              alg: session.agentDelegation.alg,
+              kid: session.agentDelegation.kid,
+            }
+          : null,
+      });
+    }
+
+    // -------- AI Shopping Assistant (RFC 8693 Token Exchange + RFC 8707 + Live Introspect) --------
+    if (method === "POST" && pathname === "/api/ai-agent/delegate") {
+      const auth = await getVerifiedSession(req);
+      if (!auth) {
+        return sendJson(res, 401, { error: "Sign in with Keyward before authorizing the AI assistant." });
+      }
+      const body = await readJsonBody(req);
+      const mode = body.mode === "shop" ? "shop" : "browse";
+      const requestedScope =
+        mode === "shop"
+          ? "openid profile orders:read orders:create"
+          : "openid profile orders:read";
+      const targetResource = `${APP_URL}/api`;
+
+      try {
+        const delegated = await exchangeToken(
+          {
+            grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+            subject_token: auth.session.accessToken,
+            subject_token_type: "urn:ietf:params:oauth:token-type:access_token",
+            scope: requestedScope,
+            resource: targetResource,
+          },
+          KEYWARD_AGENT_CLIENT_ID,
+          KEYWARD_AGENT_CLIENT_SECRET
+        );
+
+        const verified = await verifyKeywardJwt(delegated.access_token);
+        const expiresAt = Date.now() + (delegated.expires_in || 300) * 1000;
+        auth.session.agentDelegation = {
+          token: delegated.access_token,
+          claims: verified.payload,
+          alg: verified.header.alg,
+          kid: verified.header.kid,
+          expiresAt,
+          scope: delegated.scope || requestedScope,
+          resource: targetResource,
+          mode,
+        };
+
+        return sendJson(res, 200, {
+          status: "delegated",
+          mode,
+          agent_client_id: KEYWARD_AGENT_CLIENT_ID,
+          scope: auth.session.agentDelegation.scope,
+          resource: targetResource,
+          expires_in: delegated.expires_in,
+          expires_at: expiresAt,
+          claims: verified.payload,
+          alg: verified.header.alg,
+          kid: verified.header.kid,
+        });
+      } catch (err) {
+        const status = err.status === 403 ? 403 : 400;
+        return sendJson(res, status, {
+          error: err.oauthError || "delegation_failed",
+          message: err.message,
+        });
+      }
+    }
+
+    if (method === "POST" && pathname === "/api/ai-agent/revoke") {
+      const auth = await getVerifiedSession(req);
+      if (!auth) return sendJson(res, 401, { error: "Not authenticated." });
+      const del = auth.session.agentDelegation;
+      let revokedInKeyward = false;
+
+      if (del && del.claims?.jti && KEYWARD_ADMIN_API_KEY) {
+        try {
+          const orgsRes = await adminApi("GET", "/api/v1/orgs");
+          const org = (orgsRes.data || []).find((o) => o.slug === KEYWARD_ORG_SLUG);
+          if (org) {
+            const listRes = await adminApi("GET", `/api/v1/orgs/${org.id}/delegations?limit=100`);
+            const match = (listRes.data || []).find((d) => d.token_jti === del.claims.jti);
+            if (match) {
+              const r = await adminApi("DELETE", `/api/v1/delegations/${match.id}`);
+              revokedInKeyward = r.ok;
+            }
+          }
+        } catch {
+          // best-effort
+        }
+      }
+      auth.session.agentDelegation = null;
+      return sendJson(res, 200, { status: "revoked", revoked_in_keyward: revokedInKeyward });
+    }
+
+    if (method === "POST" && pathname === "/api/ai-agent/chat") {
+      const auth = await getVerifiedSession(req);
+      if (!auth) return sendJson(res, 401, { error: "Sign in with Keyward first." });
+      const del = auth.session.agentDelegation;
+      if (!del || !del.token) {
+        return sendJson(res, 401, {
+          error: "agent_not_authorized",
+          message: "Authorize the AI Shopping Assistant via RFC 8693 token exchange first.",
+        });
+      }
+
+      // 1. Cryptographically verify the delegated JWT via Keyward JWKS
+      let verified;
+      try {
+        verified = await verifyKeywardJwt(del.token);
+      } catch (err) {
+        return sendJson(res, 401, {
+          error: "agent_token_invalid",
+          message: `Delegated JWT rejected: ${err.message}`,
+        });
+      }
+
+      // 2. Live check against Keyward /oauth2/introspect so Kill Switch & User Revocation take effect immediately!
+      const intro = await introspectToken(del.token);
+      if (!intro.active) {
+        return sendJson(res, 401, {
+          error: "agent_revoked",
+          message:
+            "Blocked by Keyward! This AI agent delegation was revoked (or the Admin Kill Switch was activated on novashop-ai-assistant).",
+          introspect: intro,
+        });
+      }
+
+      const body = await readJsonBody(req);
+      const prompt = String(body.prompt || "").trim();
+      if (!prompt) {
+        return sendJson(res, 400, { error: "Please enter a request for the AI assistant." });
+      }
+
+      const delegatedScopes = String(verified.payload.scope || "").split(/\s+/).filter(Boolean);
+      const lower = prompt.toLowerCase();
+      const toolTrace = {
+        verified_by: `Keyward JWKS (${verified.header.alg}) + Live /oauth2/introspect`,
+        sub: verified.payload.sub,
+        aud: verified.payload.aud,
+        act: verified.payload.act,
+        scopes: delegatedScopes,
+      };
+
+      // Intent 1: Place an order on the user's behalf
+      if (/\b(order|buy|purchase|checkout)\b/.test(lower) && !/\b(show|list|view|my|history|check)\s+(my\s+)?orders?\b/.test(lower)) {
+        if (!delegatedScopes.includes("orders:create")) {
+          return sendJson(res, 403, {
+            error: "scope_narrowed",
+            message:
+              "Blocked by RFC 8693 Scope Narrowing! Your delegated AI token only has scopes [" +
+              delegatedScopes.join(", ") +
+              "] and is missing 'orders:create'. Switch delegation mode to 'Shop & Checkout' to let the AI place orders.",
+            tool_trace: toolTrace,
+          });
+        }
+
+        // Find best matching product from prompt (or cheapest matching category/keyword)
+        let target = products.find((p) => {
+          const words = p.name.toLowerCase().split(/\s+/).filter((w) => w.length >= 4);
+          return words.some((w) => lower.includes(w)) || lower.includes(p.sku.toLowerCase());
+        });
+        if (!target && /\b(audio|headphone|dac)\b/.test(lower)) {
+          target = products.filter((p) => p.category === "Audio" && p.stock > 0).sort((a, b) => a.price - b.price)[0];
+        }
+        if (!target && /\b(watch|wearable|glasses)\b/.test(lower)) {
+          target = products.filter((p) => p.category === "Wearables" && p.stock > 0).sort((a, b) => a.price - b.price)[0];
+        }
+        if (!target && /\b(desk|keyboard|lamp|light)\b/.test(lower)) {
+          target = products.filter((p) => p.category === "Desk Gear" && p.stock > 0).sort((a, b) => a.price - b.price)[0];
+        }
+        if (!target && /\b(key|passkey|fido|security|hub|dock)\b/.test(lower)) {
+          target = products.find((p) => p.id === 7) || products.find((p) => p.stock > 0);
+        }
+        if (!target) {
+          return sendJson(res, 200, {
+            reply:
+              "Tell me which product you'd like me to order (for example: \"Order the VaultKey Passkey\" or \"Buy Aether Studio Headphones\").",
+            tool_trace: toolTrace,
+            recommendations: products.slice(0, 3),
+          });
+        }
+        if (target.stock < 1) {
+          return sendJson(res, 200, {
+            reply: `"${target.name}" is currently out of stock.`,
+            tool_trace: toolTrace,
+          });
+        }
+
+        target.stock -= 1;
+        const order = {
+          id: `ORD-${nextOrderId++}`,
+          userId: verified.payload.sub,
+          customerEmail: auth.session.userinfo?.email || verified.payload.sub,
+          customerName:
+            auth.session.userinfo?.name ||
+            auth.session.userinfo?.preferred_username ||
+            auth.session.userinfo?.email ||
+            "Customer",
+          status: "Confirmed (AI Agent)",
+          actedByAgent: verified.payload.act?.sub || KEYWARD_AGENT_CLIENT_ID,
+          actorChain: verified.payload.act || null,
+          delegatedResource: verified.payload.aud,
+          createdAt: new Date().toISOString(),
+          items: [{ productId: target.id, name: target.name, price: target.price, qty: 1 }],
+          total: Number(target.price.toFixed(2)),
+        };
+        orders.unshift(order);
+
+        return sendJson(res, 201, {
+          reply: `Done! I placed order **${order.id}** for 1x **${target.name}** ($${target.price.toFixed(2)}) on behalf of ${order.customerEmail} using your RFC 8693 delegated token.`,
+          order,
+          tool_trace: toolTrace,
+        });
+      }
+
+      // Intent 2: Inspect user's orders
+      if (/\b(orders?|history|bought|purchased)\b/.test(lower)) {
+        if (!delegatedScopes.includes("orders:read")) {
+          return sendJson(res, 403, {
+            error: "scope_narrowed",
+            message: "Delegated token lacks 'orders:read' scope.",
+            tool_trace: toolTrace,
+          });
+        }
+        const sub = verified.payload.sub;
+        const email = auth.session.userinfo?.email;
+        const myOrders = orders.filter((o) => o.userId === sub || (email && o.customerEmail === email));
+        return sendJson(res, 200, {
+          reply: myOrders.length
+            ? `You have ${myOrders.length} order(s) on file. Most recent: ${myOrders[0].id} ($${myOrders[0].total.toFixed(2)} — ${myOrders[0].status}).`
+            : "You haven't placed any orders yet. Want me to order the VaultKey FIDO2 Passkey ($69)?",
+          orders: myOrders.slice(0, 5),
+          tool_trace: toolTrace,
+        });
+      }
+
+      // Intent 3: Browse / Search / Budget recommendations
+      const priceMatch = lower.match(/(?:under|below|less than|<)\s*\$?(\d+)/);
+      const maxPrice = priceMatch ? Number(priceMatch[1]) : Infinity;
+      let catFilter = null;
+      if (/\b(audio|headphone|dac|music|sound)\b/.test(lower)) catFilter = "Audio";
+      else if (/\b(wearable|watch|glasses)\b/.test(lower)) catFilter = "Wearables";
+      else if (/\b(desk|keyboard|lamp|light)\b/.test(lower)) catFilter = "Desk Gear";
+      else if (/\b(comput|dock|hub|passkey|fido|security|key)\b/.test(lower)) catFilter = "Computing";
+
+      let matches = products.filter(
+        (p) => p.price <= maxPrice && (!catFilter || p.category === catFilter)
+      );
+      if (!matches.length) matches = products.filter((p) => p.price <= maxPrice);
+      matches = matches.sort((a, b) => b.rating - a.rating).slice(0, 4);
+
+      const summary = matches.length
+        ? `Here are ${matches.length} top pick(s)${catFilter ? ` in ${catFilter}` : ""}${Number.isFinite(maxPrice) ? ` under $${maxPrice}` : ""}: ` +
+          matches.map((p) => `${p.name} ($${p.price.toFixed(2)})`).join(", ") +
+          `. Ask me to order any of them!`
+        : `I couldn't find items under $${maxPrice}. Our most affordable item is the VaultKey FIDO2 Hardware Passkey at $69.00.`;
+
+      return sendJson(res, 200, {
+        reply: summary,
+        recommendations: matches,
+        tool_trace: toolTrace,
       });
     }
 

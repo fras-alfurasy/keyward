@@ -1,6 +1,7 @@
 use crate::domain::error::DomainError;
 use crate::domain::ids::{
-    OAuthClientRecordId, OrgId, ProjectId, RefreshTokenId, TokenFamilyId, UserId,
+    AgentDelegationId, OAuthClientRecordId, OrgId, ProjectId, RefreshTokenId, TokenFamilyId,
+    UserId,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -100,11 +101,33 @@ pub struct OAuthClient {
     pub post_logout_redirect_uris: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backchannel_logout_uri: Option<String>,
+    #[serde(default)]
+    pub is_agent: bool,
+    #[serde(default)]
+    pub agent_suspended: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_max_ttl_secs: Option<i64>,
+    #[serde(default)]
+    pub agent_allowed_resources: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
 impl OAuthClient {
+    pub fn allows_resource(&self, resource: &str) -> bool {
+        if self.agent_allowed_resources.is_empty() {
+            return true;
+        }
+        self.agent_allowed_resources.iter().any(|r| r == resource)
+    }
+
+    pub fn is_ai_agent(&self) -> bool {
+        self.is_agent
+            || self
+                .grant_types
+                .iter()
+                .any(|g| g == "urn:ietf:params:oauth:grant-type:token-exchange")
+    }
     pub fn supports_grant(&self, grant_type: &str) -> bool {
         self.grant_types.iter().any(|g| g == grant_type)
     }
@@ -144,6 +167,7 @@ pub struct AuthorizationCode {
     pub code_challenge: String,
     pub code_challenge_method: String,
     pub nonce: Option<String>,
+    pub resource: Option<String>,
     pub expires_at: DateTime<Utc>,
     pub used_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -173,4 +197,26 @@ pub struct SigningKeyRecord {
     pub active: bool,
     pub created_at: DateTime<Utc>,
     pub retired_at: Option<DateTime<Utc>>,
+}
+
+/// Live record of an RFC 8693 AI Agent delegated token issued on behalf of a human principal.
+/// Enables real-time delegation chain inspection, user self-service revocation, and instant
+/// per-agent kill-switch enforcement during token verification and introspection.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentDelegation {
+    pub id: AgentDelegationId,
+    pub org_id: OrgId,
+    pub user_id: UserId,
+    pub agent_client_id: String,
+    pub token_jti: String,
+    pub scope: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<String>,
+    pub actor_chain: serde_json::Value,
+    pub expires_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_by: Option<String>,
+    pub created_at: DateTime<Utc>,
 }

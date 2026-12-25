@@ -46,6 +46,7 @@
       nonce: qs.get("nonce") || undefined,
       code_challenge: qs.get("code_challenge") || undefined,
       code_challenge_method: qs.get("code_challenge_method") || "S256",
+      resource: qs.get("resource") || undefined,
     };
   }
 
@@ -128,6 +129,48 @@
     }
   }
 
+  async function refreshConnectedAgents() {
+    const statusEl = document.getElementById("agents-status-text");
+    const boxEl = document.getElementById("agents-list-box");
+    if (!statusEl || !boxEl) return;
+    try {
+      const list = await apiJson("/auth/agents", { method: "GET" });
+      const activeList = (Array.isArray(list) ? list : []).filter((d) => d.active);
+      if (!activeList.length) {
+        statusEl.textContent = "No AI agents currently hold delegated access to your account.";
+        boxEl.innerHTML = "";
+        return;
+      }
+      statusEl.textContent = `${activeList.length} active AI agent delegation(s) acting on your behalf:`;
+      boxEl.innerHTML = activeList
+        .map((d) => {
+          const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+          const exp = new Date(d.expires_at).toLocaleTimeString();
+          return `<div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+            <div style="min-width:0;">
+              <div style="font-weight:600;font-size:13px;">${esc(d.agent_client_id)}</div>
+              <div class="muted" style="font-size:11.5px;margin-top:2px;">Scopes: <code>${esc(d.scope)}</code>${d.resource ? ` · Target: <code>${esc(d.resource)}</code>` : ""} · Expires ${esc(exp)}</div>
+            </div>
+            <button type="button" class="secondary" data-revoke-agent="${esc(d.id)}" style="flex-shrink:0;padding:6px 10px;font-size:12px;">Revoke</button>
+          </div>`;
+        })
+        .join("");
+      boxEl.querySelectorAll("[data-revoke-agent]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          try {
+            await apiJson(`/auth/agents/${btn.dataset.revokeAgent}`, { method: "DELETE" });
+            showAlert("AI agent delegation revoked immediately!", "success");
+            await refreshConnectedAgents();
+          } catch (err) {
+            showAlert(err.message);
+          }
+        });
+      });
+    } catch (err) {
+      statusEl.textContent = `Could not load connected AI agents: ${err.message}`;
+    }
+  }
+
   async function refreshTotpStatus() {
     const statusEl = document.getElementById("totp-status-text");
     try {
@@ -179,6 +222,7 @@
       showStep("complete");
       refreshTotpStatus();
       refreshActiveSessions();
+      refreshConnectedAgents();
     }
   }
 
@@ -543,6 +587,7 @@
     showStep("complete");
     refreshTotpStatus();
     refreshActiveSessions();
+    refreshConnectedAgents();
   }
 
   document.getElementById("form-magic-verify").addEventListener("submit", async (e) => {
@@ -692,6 +737,7 @@
     showStep("complete");
     refreshTotpStatus();
     refreshActiveSessions();
+    refreshConnectedAgents();
   } else if (initialOrg) {
     document.getElementById("org-slug").value = initialOrg;
     startFlow(initialOrg);

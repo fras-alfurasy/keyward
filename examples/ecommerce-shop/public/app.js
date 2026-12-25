@@ -69,6 +69,7 @@
       s.classList.toggle("hidden", s.id !== `view-${viewName}`);
     });
     if (viewName === "orders") loadOrders();
+    if (viewName === "assistant") renderAssistantView();
     if (viewName === "manager") renderManagerView();
   }
 
@@ -85,6 +86,10 @@
     document.getElementById("idp-issuer-label").textContent = `Issuer: ${issuer}`;
     document.getElementById("link-keyward-admin").href = `${issuer}/admin`;
     document.getElementById("link-manage-mfa").href = `${issuer}/login?org_slug=${encodeURIComponent(me.org_slug || "novashop")}`;
+    const linkKill = document.getElementById("link-ai-killswitch");
+    if (linkKill) linkKill.href = `${issuer}/admin`;
+    const linkSelfRevoke = document.getElementById("link-ai-selfrevoke");
+    if (linkSelfRevoke) linkSelfRevoke.href = `${issuer}/login?org_slug=${encodeURIComponent(me.org_slug || "novashop")}`;
 
     const guestArea = document.getElementById("auth-guest-area");
     const userArea = document.getElementById("auth-user-area");
@@ -139,6 +144,7 @@
 
     renderCartDrawer();
     renderManagerView();
+    renderAssistantView();
   }
 
   function renderInspector() {
@@ -414,6 +420,7 @@
               <strong>${esc(o.id)}</strong>
               <span class="mono-sm"> &middot; ${new Date(o.createdAt).toLocaleString()}</span>
               <div class="mono-sm">Customer: ${esc(o.customerName)} (${esc(o.customerEmail)})</div>
+              ${o.actedByAgent ? `<div style="margin-top:5px;"><span class="chip chip-indigo">AI Agent: ${esc(o.actedByAgent)} (RFC 8693 act)</span></div>` : ""}
             </div>
             <div style="display:flex;align-items:center;gap:10px;">
               <span class="chip chip-emerald">${esc(o.status)}</span>
@@ -530,6 +537,174 @@
     showToast(`Published "${data.product.name}" to the storefront!`, "success");
     await loadProducts();
   });
+
+  // ---------- AI Shopping Assistant (RFC 8693 + RFC 8707 + Kill Switch) ----------
+  function renderAssistantView() {
+    const guestGate = document.getElementById("ai-guest-gate");
+    const workspace = document.getElementById("ai-workspace");
+    const statusBadge = document.getElementById("ai-status-badge");
+    const navBadge = document.getElementById("ai-nav-badge");
+    const tokenCard = document.getElementById("ai-token-card");
+    const btnRevoke = document.getElementById("btn-ai-revoke");
+    const btnDelegate = document.getElementById("btn-ai-delegate");
+    if (!guestGate || !workspace) return;
+
+    if (!me.authenticated) {
+      guestGate.classList.remove("hidden");
+      workspace.classList.add("hidden");
+      statusBadge.textContent = "Sign in required";
+      statusBadge.className = "chip chip-amber";
+      navBadge.textContent = "RFC 8693";
+      navBadge.classList.remove("live");
+      return;
+    }
+
+    guestGate.classList.add("hidden");
+    workspace.classList.remove("hidden");
+
+    const ag = me.ai_agent;
+    if (ag && ag.active && ag.claims) {
+      statusBadge.textContent = ag.mode === "shop" ? "Delegated: Shop & Checkout" : "Delegated: Read-Only";
+      statusBadge.className = "chip chip-emerald";
+      navBadge.textContent = "LIVE";
+      navBadge.classList.add("live");
+      tokenCard.classList.remove("hidden");
+      btnRevoke.classList.remove("hidden");
+      btnDelegate.textContent = "Re-Authorize / Change Scope (RFC 8693)";
+
+      document.getElementById("ai-token-alg").textContent =
+        `${ag.alg || "EdDSA"} · exp ${new Date(ag.expires_at).toLocaleTimeString()}`;
+      document.getElementById("ai-token-act").textContent =
+        `Human (${me.user?.email || ag.claims.sub}) → ${ag.claims.act?.sub || ag.agent_client_id}`;
+      document.getElementById("ai-token-aud").textContent = ag.claims.aud || ag.resource || "—";
+      const scopes = String(ag.claims.scope || ag.scope || "").split(/\s+/).filter(Boolean);
+      document.getElementById("ai-token-scopes").innerHTML = scopes
+        .map((s) => `<span class="chip chip-indigo">${esc(s)}</span>`)
+        .join("");
+    } else {
+      statusBadge.textContent = "Not Delegated";
+      statusBadge.className = "chip chip-indigo";
+      navBadge.textContent = "RFC 8693";
+      navBadge.classList.remove("live");
+      tokenCard.classList.add("hidden");
+      btnRevoke.classList.add("hidden");
+      btnDelegate.textContent = "Authorize AI Assistant (RFC 8693)";
+    }
+  }
+
+  function appendChatMsg(kind, title, text, opts = {}) {
+    const feed = document.getElementById("ai-chat-feed");
+    const div = document.createElement("div");
+    div.className = `chat-msg ${kind}`;
+    let extra = "";
+    if (opts.toolTrace) {
+      const t = opts.toolTrace;
+      extra += `<div class="trace-pill">${esc(t.verified_by)} · act=${esc(t.act?.sub || "agent")} · aud=${esc(t.aud)}</div>`;
+    }
+    if (Array.isArray(opts.recommendations) && opts.recommendations.length) {
+      extra += `<div class="chat-recs">${opts.recommendations
+        .map(
+          (p) =>
+            `<button class="btn btn-secondary btn-sm" type="button" data-ai-buy="${esc(p.name)}">Ask AI to buy ${esc(p.name)} ($${Number(p.price).toFixed(0)})</button>`
+        )
+        .join("")}</div>`;
+    }
+    div.innerHTML = `<strong>${esc(title)}</strong><p>${esc(text)}</p>${extra}`;
+    feed.appendChild(div);
+    div.querySelectorAll("[data-ai-buy]").forEach((b) => {
+      b.addEventListener("click", () => sendAiPrompt(`Order ${b.dataset.aiBuy} for me`));
+    });
+    feed.scrollTop = feed.scrollHeight;
+  }
+
+  async function sendAiPrompt(promptText) {
+    const text = String(promptText || "").trim();
+    if (!text) return;
+    appendChatMsg("user", me.user?.name || "You", text);
+    const { ok, status, data } = await api("/api/ai-agent/chat", {
+      method: "POST",
+      body: JSON.stringify({ prompt: text }),
+    });
+    if (!ok) {
+      const heading =
+        status === 403
+          ? "Blocked by RFC 8693 Scope Narrowing (HTTP 403)"
+          : data.error === "agent_revoked"
+          ? "Blocked by Keyward Kill Switch / Revocation (HTTP 401)"
+          : `Assistant Error (HTTP ${status})`;
+      appendChatMsg("blocked", heading, data.message || data.error || "Request rejected.", {
+        toolTrace: data.tool_trace,
+      });
+      if (data.error === "agent_revoked") {
+        showToast("Keyward blocked the AI agent in real time!", "error");
+      }
+      return;
+    }
+    appendChatMsg("bot", "NovaShop AI Assistant", data.reply || "Done!", {
+      toolTrace: data.tool_trace,
+      recommendations: data.recommendations,
+    });
+    if (data.order) {
+      showToast(`AI Agent placed order ${data.order.id} on your behalf!`, "success");
+      await Promise.all([loadProducts(), loadOrders()]);
+    }
+  }
+
+  const btnAiDelegate = document.getElementById("btn-ai-delegate");
+  if (btnAiDelegate) {
+    btnAiDelegate.addEventListener("click", async () => {
+      const checked = document.querySelector('input[name="ai-mode"]:checked');
+      const mode = checked ? checked.value : "browse";
+      const { ok, data } = await api("/api/ai-agent/delegate", {
+        method: "POST",
+        body: JSON.stringify({ mode }),
+      });
+      if (!ok) {
+        showToast(data.message || data.error || "Delegation failed", "error");
+        appendChatMsg("blocked", "Keyward Denied Token Exchange", data.message || data.error || "Delegation failed");
+        return;
+      }
+      showToast(`RFC 8693 delegated token issued (${mode === "shop" ? "Read + Checkout" : "Read-Only"})!`, "success");
+      appendChatMsg(
+        "bot",
+        "Keyward Delegation Active",
+        `Authorized via RFC 8693 (${data.alg}, ${data.expires_in}s TTL) with scopes [${data.scope}] for resource ${data.resource}.`
+      );
+      await loadMe();
+    });
+  }
+
+  const btnAiRevoke = document.getElementById("btn-ai-revoke");
+  if (btnAiRevoke) {
+    btnAiRevoke.addEventListener("click", async () => {
+      const { ok } = await api("/api/ai-agent/revoke", { method: "POST" });
+      if (ok) {
+        showToast("AI agent delegation revoked in Keyward!", "success");
+        appendChatMsg("blocked", "Delegation Revoked", "Your AI assistant token has been revoked in Keyward.");
+        await loadMe();
+      }
+    });
+  }
+
+  const formAiChat = document.getElementById("form-ai-chat");
+  if (formAiChat) {
+    formAiChat.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = document.getElementById("ai-chat-input");
+      const val = input.value.trim();
+      if (!val) return;
+      input.value = "";
+      await sendAiPrompt(val);
+    });
+  }
+
+  const quickPrompts = document.getElementById("ai-quick-prompts");
+  if (quickPrompts) {
+    quickPrompts.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-prompt]");
+      if (btn) sendAiPrompt(btn.dataset.prompt);
+    });
+  }
 
   // ---------- Token Rotation Test ----------
   document.getElementById("btn-rotate-token").addEventListener("click", async () => {

@@ -960,21 +960,43 @@ curl -sS -X POST "http://localhost:8080/api/v1/orgs/${ORG_ID}/hooks" \
             <li>Every delegation is permanently logged as <code>oauth.token_exchanged</code> in <code>audit_logs</code>.</li>
           </ul>
 
-          <h2>Token Exchange Example</h2>
+          <h2>Token Exchange Example (RFC 8693 + RFC 8707 Resource Indicator)</h2>
           <div class="doc-code">
             <div class="doc-code-head">
               <span class="doc-code-head-left"><span class="code-dots" aria-hidden="true"><span class="d1"></span><span class="d2"></span><span class="d3"></span></span>bash</span>
               <button class="copy-btn" type="button">Copy</button>
             </div>
             <pre data-lang="bash">curl -sS -X POST http://localhost:8080/oauth2/token \
-  -u "acme-ai-agent:dev-agent-secret" \
+  -u "novashop-ai-assistant:novashop-agent-secret" \
   -H "Content-Type: application/x-www-form-urlencoded" \
   --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" \
   --data-urlencode "subject_token=${USER_ACCESS_TOKEN}" \
   --data-urlencode "subject_token_type=urn:ietf:params:oauth:token-type:access_token" \
-  --data-urlencode "scope=docs:read" \
-  --data-urlencode "audience=docs-api"</pre>
+  --data-urlencode "scope=openid profile orders:read" \
+  --data-urlencode "resource=http://localhost:3000/api"</pre>
           </div>
+
+          <h2>MCP Identity Standards (RFC 9728, RFC 7591 &amp; RFC 8707)</h2>
+          <p>
+            Keyward natively implements the full OAuth 2.1 stack required by modern <strong>Model Context Protocol (MCP)</strong>
+            clients and autonomous AI agents:
+          </p>
+          <ul class="endpoint-list">
+            <li><span class="endpoint-badge ep-get">GET</span><code>/.well-known/oauth-protected-resource</code> — RFC 9728 Protected Resource Metadata for MCP server discovery.</li>
+            <li><span class="endpoint-badge ep-get">GET</span><code>/.well-known/oauth-authorization-server</code> — RFC 8414 Authorization Server Metadata (advertises <code>registration_endpoint</code> &amp; <code>resource_indicators_supported</code>).</li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/oauth2/register</code> — RFC 7591 Dynamic Client Registration for zero-touch MCP &amp; AI agent onboarding.</li>
+            <li><span class="endpoint-badge ep-post">POST</span><code>/api/v1/orgs/{org_id}/agents/{client_record_id}/suspend</code> — Instant <strong>Per-Agent Kill Switch</strong> (blocks new token exchanges &amp; immediately revokes all active delegations).</li>
+            <li><span class="endpoint-badge ep-get">GET</span><code>/auth/agents</code> &amp; <span class="endpoint-badge ep-del">DELETE</span><code>/auth/agents/{id}</code> — User self-service <strong>Connected AI Agents</strong> view &amp; instant revocation.</li>
+          </ul>
+
+          <h2>Try the Live AI Shopping Assistant in NovaShop</h2>
+          <p>
+            Run <code>make docker-demo</code> and open <code>http://localhost:3000</code> → sign in as
+            <code>shopper@novashop.test</code> → open the <strong>AI Assistant</strong> tab. Delegate either read-only
+            browsing (<code>orders:read</code>) or full checkout (<code>orders:read orders:create</code>), watch orders
+            carry the nested <code>act</code> chain, and flip the Kill Switch in <a href="/admin">/admin</a> →
+            <strong>AI Agents &amp; MCP</strong> to see the assistant blocked in real time!
+          </p>
         </section>
 
         <!-- ==================== PAGE 14: DECLARATIVE GITOPS CLI ==================== -->

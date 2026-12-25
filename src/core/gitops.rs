@@ -605,6 +605,10 @@ impl GitOpsService {
                                     .post_logout_redirect_uris
                                     .clone(),
                                 backchannel_logout_uri: client_spec.backchannel_logout_uri.clone(),
+                                is_agent: client_spec.is_agent,
+                                agent_suspended: false,
+                                agent_max_ttl_secs: client_spec.agent_max_ttl_secs,
+                                agent_allowed_resources: client_spec.agent_allowed_resources.clone(),
                                 created_at: now,
                                 updated_at: now,
                             };
@@ -655,6 +659,30 @@ impl GitOpsService {
                                     existing.grant_types, client_spec.grant_types
                                 ));
                                 existing.grant_types = client_spec.grant_types.clone();
+                            }
+                            if existing.is_agent != client_spec.is_agent {
+                                diffs.push(format!(
+                                    "is_agent: {} -> {}",
+                                    existing.is_agent, client_spec.is_agent
+                                ));
+                                existing.is_agent = client_spec.is_agent;
+                            }
+                            if existing.agent_max_ttl_secs != client_spec.agent_max_ttl_secs {
+                                diffs.push(format!(
+                                    "agent_max_ttl_secs: {:?} -> {:?}",
+                                    existing.agent_max_ttl_secs, client_spec.agent_max_ttl_secs
+                                ));
+                                existing.agent_max_ttl_secs = client_spec.agent_max_ttl_secs;
+                            }
+                            if existing.agent_allowed_resources != client_spec.agent_allowed_resources
+                            {
+                                diffs.push(format!(
+                                    "agent_allowed_resources: {:?} -> {:?}",
+                                    existing.agent_allowed_resources,
+                                    client_spec.agent_allowed_resources
+                                ));
+                                existing.agent_allowed_resources =
+                                    client_spec.agent_allowed_resources.clone();
                             }
                             if let Some(secret) = &desired_secret {
                                 let matches = match &existing.client_secret_hash {

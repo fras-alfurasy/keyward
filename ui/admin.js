@@ -28,6 +28,8 @@
     ldapDirs: [],
     samlSps: [],
     samlIdps: [],
+    agents: [],
+    delegations: [],
     clients: [],
     hooks: [],
     auditItems: [],
@@ -55,6 +57,7 @@
     users: "Users",
     roles: "Roles & RBAC",
     clients: "OAuth 2.1 Clients",
+    agents: "AI Agents & MCP",
     audit: "Audit Logs",
     hooks: "Wasm Hooks",
     policies: "Policies & Domains",
@@ -83,6 +86,7 @@
     send: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>`,
     extLink: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
     refresh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`,
+    power: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>`,
   };
 
   // =========================================================================
@@ -606,6 +610,8 @@
       state.ldapDirs = [];
       state.samlSps = [];
       state.samlIdps = [];
+      state.agents = [];
+      state.delegations = [];
       state.auditItems = [];
       state.auditTotal = 0;
       state.activeProjectId = "";
@@ -617,7 +623,7 @@
     }
 
     try {
-      const [projects, users, hooks, auditPage, groups, orgPolicy, domains, webhooks, outbox, idps, scimTokens, ldapDirs, samlSps, samlIdps] = await Promise.all([
+      const [projects, users, hooks, auditPage, groups, orgPolicy, domains, webhooks, outbox, idps, scimTokens, ldapDirs, samlSps, samlIdps, agents, delegations] = await Promise.all([
         api(`/api/v1/orgs/${state.activeOrgId}/projects`),
         api(`/api/v1/orgs/${state.activeOrgId}/users`),
         api(`/api/v1/orgs/${state.activeOrgId}/hooks`),
@@ -632,6 +638,8 @@
         api(`/api/v1/orgs/${state.activeOrgId}/ldap-directories`),
         api(`/api/v1/orgs/${state.activeOrgId}/saml/sps`),
         api(`/api/v1/orgs/${state.activeOrgId}/saml/idps`),
+        api(`/api/v1/orgs/${state.activeOrgId}/agents`).catch(() => []),
+        api(`/api/v1/orgs/${state.activeOrgId}/delegations?limit=100`).catch(() => []),
       ]);
 
       state.projects = Array.isArray(projects) ? projects : [];
@@ -647,6 +655,8 @@
       state.ldapDirs = Array.isArray(ldapDirs) ? ldapDirs : [];
       state.samlSps = Array.isArray(samlSps) ? samlSps : [];
       state.samlIdps = Array.isArray(samlIdps) ? samlIdps : [];
+      state.agents = Array.isArray(agents) ? agents : [];
+      state.delegations = Array.isArray(delegations) ? delegations : [];
       state.auditItems = Array.isArray(auditPage?.items) ? auditPage.items : [];
       state.auditTotal = Number(auditPage?.total ?? state.auditItems.length);
 
@@ -802,6 +812,7 @@
     $("count-users").textContent = state.connected ? String(state.users.length) : dash;
     $("count-roles").textContent = state.connected ? String(state.roles.length) : dash;
     $("count-clients").textContent = state.connected ? String(state.clients.length) : dash;
+    if ($("count-agents")) $("count-agents").textContent = state.connected ? String(state.agents.length) : dash;
     $("count-audit").textContent = state.connected ? String(state.auditTotal) : dash;
     $("count-hooks").textContent = state.connected ? String(state.hooks.length) : dash;
     $("count-domains").textContent = state.connected ? String(state.domains.length) : dash;
@@ -952,6 +963,9 @@
         break;
       case "clients":
         renderClientsTable();
+        break;
+      case "agents":
+        renderAgentsTab();
         break;
       case "audit":
         renderAuditTable();
@@ -2193,6 +2207,197 @@
     state.lastCreatedSecret = "";
     $("client-secret-box").classList.add("hidden");
   });
+
+  // =========================================================================
+  // TAB: AI Agents & MCP Identity (RFC 8693 / 7591 / 8707 / 9728 + Kill Switch)
+  // =========================================================================
+  function formatActChain(act) {
+    const hops = [];
+    let cur = act;
+    while (cur && typeof cur === "object") {
+      if (cur.sub) hops.push(cur.sub);
+      cur = cur.act;
+    }
+    return hops.length ? hops.reverse().join(" → ") : "—";
+  }
+
+  function renderAgentsTab() {
+    const agentsBody = $("agents-tbody");
+    const delBody = $("delegations-tbody");
+    if (!agentsBody || !delBody) return;
+
+    const activeDelCount = state.delegations.filter((d) => d.active).length;
+    const suspendedCount = state.agents.filter((a) => a.client?.agent_suspended).length;
+
+    if ($("kpi-agents-total")) $("kpi-agents-total").textContent = String(state.agents.length);
+    if ($("kpi-delegations-active")) $("kpi-delegations-active").textContent = String(activeDelCount);
+    if ($("kpi-agents-suspended")) $("kpi-agents-suspended").textContent = String(suspendedCount);
+    if ($("agents-total-badge")) {
+      $("agents-total-badge").textContent = `${state.agents.length} agent${state.agents.length === 1 ? "" : "s"}`;
+    }
+    if ($("delegations-total-badge")) {
+      $("delegations-total-badge").textContent = `${state.delegations.length} delegation${state.delegations.length === 1 ? "" : "s"}`;
+    }
+
+    if (!state.connected || !state.activeOrgId) {
+      agentsBody.innerHTML = `<tr><td colspan="6" class="empty-state"><strong>Admin API disconnected</strong>Connect with your Admin API Key to manage AI agents.</td></tr>`;
+      delBody.innerHTML = `<tr><td colspan="6" class="empty-state"><strong>No organization selected</strong></td></tr>`;
+      return;
+    }
+
+    if (!state.agents.length) {
+      agentsBody.innerHTML = `<tr><td colspan="6" class="empty-state"><strong>No AI agents registered in this organization</strong>Click "+ Register AI Agent" or POST to <code>/oauth2/register</code> (RFC 7591).</td></tr>`;
+    } else {
+      agentsBody.innerHTML = state.agents
+        .map((item) => {
+          const c = item.client;
+          const suspended = Boolean(c.agent_suspended);
+          const statusBadge = suspended
+            ? `<span class="badge danger">Suspended (Kill Switch)</span>`
+            : `<span class="badge ok">Active</span>`;
+          const ttlLabel = c.agent_max_ttl_secs ? `${c.agent_max_ttl_secs}s max TTL` : "Default TTL";
+          const resList = (c.agent_allowed_resources || []).length
+            ? c.agent_allowed_resources.map((r) => `<span class="badge" style="margin:2px 4px 2px 0;">${esc(r)}</span>`).join("")
+            : `<span class="muted">Any RFC 8707 resource</span>`;
+          const toggleBtn = suspended
+            ? `<button class="icon-btn ok" type="button" data-action="resume-agent" data-id="${esc(c.id)}" data-tooltip="Resume AI agent (deactivate kill switch)">${ICON.power}</button>`
+            : `<button class="icon-btn danger" type="button" data-action="suspend-agent" data-id="${esc(c.id)}" data-tooltip="KILL SWITCH: Suspend agent &amp; revoke all active tokens">${ICON.power}</button>`;
+
+          return `
+            <tr>
+              <td><strong>${esc(c.name)}</strong><div class="muted" style="font-size:11.5px;">${esc((c.allowed_scopes || []).join(" "))}</div></td>
+              <td class="mono">${esc(c.client_id)}</td>
+              <td><div style="font-size:12px;margin-bottom:4px;"><strong>${esc(ttlLabel)}</strong></div>${resList}</td>
+              <td><span class="badge ${item.active_delegations > 0 ? "ok" : ""}">${item.active_delegations} active</span> <span class="muted" style="font-size:11.5px;">(${item.total_delegations} total)</span></td>
+              <td>${statusBadge}</td>
+              <td>
+                <div class="actions-cell">
+                  ${toggleBtn}
+                  <button class="icon-btn" type="button" data-action="inspect-agent" data-id="${esc(c.id)}" data-tooltip="Inspect agent &amp; RFC 8693 curl snippet">${ICON.terminal}</button>
+                  <button class="icon-btn" type="button" data-action="copy-text" data-val="${esc(c.client_id)}" data-tooltip="Copy agent client_id">${ICON.copy}</button>
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join("");
+    }
+
+    if (!state.delegations.length) {
+      delBody.innerHTML = `<tr><td colspan="6" class="empty-state"><strong>No AI agent delegations yet</strong>When an AI agent exchanges a human token via RFC 8693, live delegation chains appear here.</td></tr>`;
+    } else {
+      delBody.innerHTML = state.delegations
+        .map((d) => {
+          const human = d.user_email || d.user_id;
+          const chain = formatActChain(d.actor_chain);
+          let statusBadge = `<span class="badge ok">Active</span>`;
+          if (d.revoked_at) {
+            statusBadge = `<span class="badge danger">Revoked (${esc(d.revoked_by || "admin")})</span>`;
+          } else if (!d.active) {
+            statusBadge = `<span class="badge">Expired</span>`;
+          }
+          const scopesHtml = String(d.scope || "")
+            .split(/\s+/)
+            .filter(Boolean)
+            .map((s) => `<span class="badge purple" style="margin:2px 4px 2px 0;">${esc(s)}</span>`)
+            .join("");
+          const resHtml = d.resource ? `<div class="mono" style="font-size:11px;margin-top:4px;">aud: ${esc(d.resource)}</div>` : "";
+          const revokeBtn = d.active
+            ? `<button class="icon-btn danger" type="button" data-action="revoke-delegation" data-id="${esc(d.id)}" data-tooltip="Revoke this delegated token immediately">${ICON.trash}</button>`
+            : `<span class="muted" style="font-size:11.5px;">—</span>`;
+
+          return `
+            <tr>
+              <td><strong>${esc(human)}</strong><div class="mono muted" style="font-size:11px;">${esc(String(d.user_id).slice(0, 14))}…</div></td>
+              <td><span class="mono" style="font-size:12px;">Human → ${esc(chain)}</span></td>
+              <td>${scopesHtml}${resHtml}</td>
+              <td class="mono" style="font-size:12px;">${esc(new Date(d.expires_at).toLocaleTimeString())}</td>
+              <td>${statusBadge}</td>
+              <td class="align-right"><div class="actions-cell">${revokeBtn}</div></td>
+            </tr>
+          `;
+        })
+        .join("");
+    }
+  }
+
+  function openCreateAgentDrawer() {
+    if (!state.connected) return openAuthModal();
+    if (!state.activeProjectId) return toast("Select or create a project first", "error");
+    openDrawer({
+      title: "Register AI Agent (RFC 8693 / MCP)",
+      bodyHtml: `
+        <form id="drawer-form-agent">
+          <div class="field">
+            <label class="field-label" for="d-ag-name">AI Agent Name</label>
+            <input type="text" id="d-ag-name" placeholder="NovaShop Shopping Assistant" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-ag-id">Agent Client ID (optional)</label>
+            <input type="text" id="d-ag-id" placeholder="my-ai-assistant" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-ag-scopes">Allowed Delegatable Scopes (space-separated)</label>
+            <input type="text" id="d-ag-scopes" value="openid profile email orders:read orders:create" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-ag-ttl">Max Delegated Token TTL (seconds, 30–900)</label>
+            <input type="number" id="d-ag-ttl" min="30" max="900" value="300" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-ag-resources">Allowed RFC 8707 Resource URIs (one per line, optional)</label>
+            <textarea id="d-ag-resources" rows="3" placeholder="http://localhost:3000/api&#10;https://mcp.example.com"></textarea>
+          </div>
+        </form>
+      `,
+      footHtml: `
+        <button class="btn btn-secondary" type="button" id="d-cancel">Cancel</button>
+        <button class="btn btn-primary" type="submit" form="drawer-form-agent">Register AI Agent</button>
+      `,
+      onMount(drawer) {
+        drawer.querySelector("#d-cancel").addEventListener("click", closeDrawer);
+        drawer.querySelector("#drawer-form-agent").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const scopes = drawer.querySelector("#d-ag-scopes").value.trim().split(/\s+/).filter(Boolean);
+          const resources = drawer
+            .querySelector("#d-ag-resources")
+            .value.split(/\r?\n/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+          const ttlRaw = Number(drawer.querySelector("#d-ag-ttl").value);
+          const payload = {
+            name: drawer.querySelector("#d-ag-name").value.trim(),
+            client_id: drawer.querySelector("#d-ag-id").value.trim() || undefined,
+            client_type: "confidential",
+            allowed_scopes: scopes,
+            grant_types: ["urn:ietf:params:oauth:grant-type:token-exchange"],
+            is_agent: true,
+            agent_max_ttl_secs: Number.isFinite(ttlRaw) && ttlRaw >= 30 ? ttlRaw : 300,
+            agent_allowed_resources: resources,
+          };
+          try {
+            const res = await api(`/api/v1/projects/${state.activeProjectId}/clients`, {
+              method: "POST",
+              body: payload,
+            });
+            toast(`Registered AI agent "${res.client.name}"`, "success");
+            if (res.client_secret) {
+              $("agent-secret-pre").textContent =
+                `client_id:     ${res.client.client_id}\nclient_secret: ${res.client_secret}`;
+              $("agent-secret-box").classList.remove("hidden");
+            }
+            closeDrawer();
+            await loadOrgScopeData();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+      },
+    });
+  }
+
+  if ($("btn-new-agent")) $("btn-new-agent").addEventListener("click", openCreateAgentDrawer);
+  if ($("btn-refresh-agents")) $("btn-refresh-agents").addEventListener("click", () => loadOrgScopeData());
 
   // =========================================================================
   // TAB: Audit Logs (Read-Only + Quick Category Filters + Slide-Over Inspector)
@@ -3582,6 +3787,49 @@
           toast(`Deleted OAuth client "${c.name}"`, "success");
           await loadProjectScopeData();
           renderActiveTab();
+          break;
+        }
+
+        case "suspend-agent": {
+          const a = state.agents.find((x) => x.client.id === id);
+          if (!a) break;
+          const ok = await confirmDialog({
+            title: `Activate Kill Switch for "${a.client.name}"?`,
+            message: `This immediately suspends "${a.client.client_id}" and revokes all ${a.active_delegations} active delegated token(s).`,
+            confirmText: "Suspend Agent Now",
+          });
+          if (!ok) break;
+          const res = await api(`/api/v1/orgs/${state.activeOrgId}/agents/${id}/suspend`, { method: "POST" });
+          toast(`Kill switch activated — ${res.revoked_delegations} active delegation(s) revoked`, "success");
+          await loadOrgScopeData();
+          break;
+        }
+
+        case "resume-agent": {
+          const a = state.agents.find((x) => x.client.id === id);
+          if (!a) break;
+          await api(`/api/v1/orgs/${state.activeOrgId}/agents/${id}/resume`, { method: "POST" });
+          toast(`Resumed AI agent "${a.client.name}"`, "success");
+          await loadOrgScopeData();
+          break;
+        }
+
+        case "inspect-agent": {
+          const a = state.agents.find((x) => x.client.id === id);
+          if (a) inspectClientDrawer(a.client);
+          break;
+        }
+
+        case "revoke-delegation": {
+          const ok = await confirmDialog({
+            title: "Revoke AI Agent Delegation?",
+            message: "This delegated JWT will immediately fail verification and introspection.",
+            confirmText: "Revoke Delegation",
+          });
+          if (!ok) break;
+          await api(`/api/v1/delegations/${id}`, { method: "DELETE" });
+          toast("Delegation revoked immediately", "success");
+          await loadOrgScopeData();
           break;
         }
 

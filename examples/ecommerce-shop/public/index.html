@@ -41,6 +41,9 @@
         <button class="nav-tab" data-view="orders" type="button">
           Orders <span class="nav-pill hidden" id="orders-count-pill">0</span>
         </button>
+        <button class="nav-tab" data-view="assistant" type="button">
+          AI Assistant <span class="ai-nav-badge" id="ai-nav-badge">RFC 8693</span>
+        </button>
         <button class="nav-tab" data-view="manager" type="button">
           Store Manager <span class="rbac-lock" id="manager-lock-icon" title="Requires products:manage permission">RBAC</span>
         </button>
@@ -165,6 +168,105 @@
         <span class="chip" id="orders-scope-badge">Signed out</span>
       </div>
       <div id="orders-container"></div>
+    </section>
+
+    <!-- ==================== VIEW: AI SHOPPING ASSISTANT (RFC 8693 / 8707 / KILL SWITCH) ==================== -->
+    <section id="view-assistant" class="view-section hidden">
+      <div class="section-head">
+        <div>
+          <h2>AI Shopping Assistant</h2>
+          <p>Delegate scoped, revocable authority to <code>novashop-ai-assistant</code> via Keyward RFC 8693 Token Exchange + RFC 8707 Resource Indicators.</p>
+        </div>
+        <span class="chip chip-indigo" id="ai-status-badge">Not Delegated</span>
+      </div>
+
+      <div id="ai-guest-gate" class="rbac-gate-card hidden">
+        <h3>Sign in with Keyward to Authorize Your AI Assistant</h3>
+        <p class="muted">
+          Keyward uses RFC 8693 Token Exchange to mint a short-lived delegated JWT that keeps your human <code>sub</code>,
+          nests <code>act: { sub: "novashop-ai-assistant" }</code>, and narrows scopes strictly to what you approve.
+        </p>
+        <div class="rbac-gate-actions">
+          <a class="btn btn-primary" href="/auth/login">Sign in with Keyward</a>
+        </div>
+      </div>
+
+      <div id="ai-workspace" class="ai-grid hidden">
+        <!-- Left: Delegation & Revocation Control Plane -->
+        <div class="panel">
+          <h3>1. Choose Delegated Scope</h3>
+          <p class="panel-sub">Select what <code>novashop-ai-assistant</code> is allowed to do on your behalf:</p>
+
+          <div class="scope-picker">
+            <label class="scope-option">
+              <input type="radio" name="ai-mode" value="browse" checked />
+              <div>
+                <strong>Browse &amp; Read Only</strong>
+                <small>Scopes: <code>openid profile orders:read</code> — Can search products &amp; read orders; blocked (<code>403</code>) from buying.</small>
+              </div>
+            </label>
+            <label class="scope-option">
+              <input type="radio" name="ai-mode" value="shop" />
+              <div>
+                <strong>Shop &amp; Checkout on My Behalf</strong>
+                <small>Scopes: <code>openid profile orders:read orders:create</code> — Can place orders with nested <code>act</code> chain.</small>
+              </div>
+            </label>
+          </div>
+
+          <div class="ai-ctrl-btns">
+            <button class="btn btn-primary full" id="btn-ai-delegate" type="button">Authorize AI Assistant (RFC 8693)</button>
+            <button class="btn btn-danger full hidden" id="btn-ai-revoke" type="button">Revoke AI Delegation in Keyward</button>
+          </div>
+
+          <div id="ai-token-card" class="ai-token-card hidden">
+            <div class="verify-banner" style="margin-bottom:12px;">
+              <span class="chip chip-emerald">Delegated JWT Active</span>
+              <span class="mono-sm" id="ai-token-alg">EdDSA · 300s TTL</span>
+            </div>
+            <div class="kv-grid" style="grid-template-columns:1fr; gap:8px; margin-bottom:10px;">
+              <div class="kv"><label>Actor Chain (<code>act</code>)</label><code id="ai-token-act">—</code></div>
+              <div class="kv"><label>Target Resource (RFC 8707 <code>aud</code>)</label><code id="ai-token-aud">—</code></div>
+              <div class="kv"><label>Narrowed Scopes</label><div id="ai-token-scopes" class="pill-wrap"></div></div>
+            </div>
+            <p class="muted" style="font-size:12px;margin:0 0 8px;">
+              Want to test Keyward's real-time Kill Switch? Suspend <code>novashop-ai-assistant</code> in
+              <a id="link-ai-killswitch" href="http://localhost:8080/admin" target="_blank" rel="noreferrer" style="color:#a5b4fc;">Keyward Admin → AI Agents &amp; MCP</a>
+              (or revoke it in <a id="link-ai-selfrevoke" href="http://localhost:8080/login?org_slug=novashop" target="_blank" rel="noreferrer" style="color:#a5b4fc;">Keyward Login → Connected AI Agents</a>),
+              then send another message here!
+            </p>
+          </div>
+        </div>
+
+        <!-- Right: Live AI Shopping Assistant Chat -->
+        <div class="panel ai-chat-panel">
+          <div class="ai-chat-head">
+            <div>
+              <h3>2. Talk to Your AI Shopping Assistant</h3>
+              <p class="panel-sub" style="margin:0;">Every action verifies the delegated JWT via Keyward JWKS + live <code>/oauth2/introspect</code>.</p>
+            </div>
+          </div>
+
+          <div class="quick-prompts" id="ai-quick-prompts">
+            <button class="pill" data-prompt="Find audio gear under $200" type="button">Find audio under $200</button>
+            <button class="pill" data-prompt="Recommend desk gear" type="button">Recommend desk gear</button>
+            <button class="pill" data-prompt="Show my orders" type="button">Show my orders</button>
+            <button class="pill" data-prompt="Order the VaultKey Passkey for me" type="button">Order VaultKey Passkey ($69)</button>
+          </div>
+
+          <div class="chat-feed" id="ai-chat-feed">
+            <div class="chat-msg bot">
+              <strong>NovaShop AI Assistant</strong>
+              <p>Authorize me on the left via Keyward RFC 8693 Token Exchange, then ask me to search products, check your orders, or buy gear on your behalf!</p>
+            </div>
+          </div>
+
+          <form id="form-ai-chat" class="chat-form">
+            <input id="ai-chat-input" type="text" placeholder="Ask e.g. 'Find audio under $200' or 'Order the VaultKey Passkey'…" autocomplete="off" />
+            <button class="btn btn-primary" type="submit">Send</button>
+          </form>
+        </div>
+      </div>
     </section>
 
     <!-- ==================== VIEW: STORE MANAGER (RBAC) ==================== -->
