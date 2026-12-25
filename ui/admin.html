@@ -1356,9 +1356,14 @@
           </svg>
         </button>
       </div>
-      <form id="form-admin-auth">
+      <div style="display:flex;gap:8px;padding:12px 20px 0;border-bottom:1px solid var(--border);">
+        <button type="button" class="btn btn-secondary btn-sm auth-mode-tab active" data-auth-mode="apikey" style="border-bottom-left-radius:0;border-bottom-right-radius:0;">API Key (Bootstrap)</button>
+        <button type="button" class="btn btn-secondary btn-sm auth-mode-tab" data-auth-mode="oidc" style="border-bottom-left-radius:0;border-bottom-right-radius:0;">Sign in with OIDC (Human Admin)</button>
+      </div>
+
+      <form id="form-admin-auth" data-auth-panel="apikey">
         <div class="drawer-body">
-          <p class="muted" style="margin-top:0;">Enter your <span class="mono">KEYWARD_ADMIN_API_KEY</span>. Stored in browser <span class="mono">sessionStorage</span> only for this tab session.</p>
+          <p class="muted" style="margin-top:0;">Enter your <span class="mono">KEYWARD_ADMIN_API_KEY</span> for instance-wide super-admin access. Stored in browser <span class="mono">sessionStorage</span> only for this tab session.</p>
           <div class="field">
             <label class="field-label" for="modal-admin-key">Admin API Key</label>
             <input type="password" id="modal-admin-key" placeholder="dev-admin-secret" autocomplete="off" required />
@@ -1372,6 +1377,29 @@
           <button class="btn btn-danger hidden" id="btn-modal-disconnect" type="button">Disconnect</button>
           <button class="btn btn-secondary" id="btn-auth-cancel" type="button">Cancel</button>
           <button class="btn btn-primary" type="submit" id="btn-auth-submit">Connect</button>
+        </div>
+      </form>
+
+      <form id="form-admin-oidc" data-auth-panel="oidc" class="hidden">
+        <div class="drawer-body">
+          <p class="muted" style="margin-top:0;">Sign in with your Keyward account via <strong>OAuth 2.1 + PKCE</strong> (Passkey / TOTP MFA supported). Users with the <span class="mono">super_admin</span> role get full access; users with <span class="mono">org_admin</span> are strictly scoped to their organization.</p>
+          <div class="field">
+            <label class="field-label" for="oidc-admin-org">Organization Slug</label>
+            <input type="text" id="oidc-admin-org" placeholder="acme" value="acme" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="oidc-admin-client">Public OIDC Client ID</label>
+            <input type="text" id="oidc-admin-client" placeholder="keyward-admin-ui" value="keyward-admin-ui" required />
+            <span class="muted" style="font-size:11.5px;display:block;margin-top:4px;">Register a public PKCE client with redirect URI <span class="mono" id="oidc-admin-redirect-hint">/admin</span>.</span>
+          </div>
+          <div class="field">
+            <label class="field-label" for="oidc-admin-scope">Scopes</label>
+            <input type="text" id="oidc-admin-scope" value="openid profile email" required />
+          </div>
+        </div>
+        <div class="drawer-foot">
+          <button class="btn btn-secondary" id="btn-oidc-cancel" type="button">Cancel</button>
+          <button class="btn btn-primary" type="submit">Continue with Keyward SSO &rarr;</button>
         </div>
       </form>
     </div>

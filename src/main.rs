@@ -1,8 +1,9 @@
 use anyhow::Result;
 use clap::Parser;
 use keyward::api::build_router;
-use keyward::cli::{Cli, Command, ConfigCommand};
+use keyward::cli::{Cli, Command, ConfigCommand, ImportCommand};
 use keyward::config::gitops::IdentityConfig;
+use keyward::config::keycloak_import::{import_keycloak_realm_file, KeycloakImportOptions};
 use keyward::config::AppConfig;
 use keyward::core::audit::AuditService;
 use keyward::core::gitops::GitOpsService;
@@ -96,6 +97,49 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        Command::Import { source } => match source {
+            ImportCommand::Keycloak {
+                file,
+                output,
+                org_slug,
+                project_slug,
+                include_system_clients,
+                include_secrets,
+            } => {
+                let outcome = import_keycloak_realm_file(
+                    &file,
+                    &KeycloakImportOptions {
+                        org_slug_override: org_slug,
+                        project_slug,
+                        include_system_clients,
+                        include_secrets,
+                    },
+                )?;
+                let yaml = serde_yaml::to_string(&outcome.config)?;
+                if let Some(out_path) = output {
+                    std::fs::write(&out_path, &yaml)?;
+                    eprintln!("Wrote Keyward GitOps YAML to {}", out_path.display());
+                } else {
+                    print!("{yaml}");
+                }
+                eprintln!(
+                    "Imported {} client(s), {} role(s), {} group(s) (detected {} user(s)).",
+                    outcome.imported_clients,
+                    outcome.imported_roles,
+                    outcome.imported_groups,
+                    outcome.detected_users
+                );
+                if !outcome.secret_env_vars.is_empty() {
+                    eprintln!(
+                        "Set confidential client secret env vars before `keyward config apply`: {}",
+                        outcome.secret_env_vars.join(", ")
+                    );
+                }
+                for w in &outcome.warnings {
+                    eprintln!("Warning: {w}");
+                }
+            }
+        },
     }
 
     Ok(())

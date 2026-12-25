@@ -227,6 +227,7 @@ pub fn build_router(core: CoreServices) -> Router {
         .route("/auth/mfa/totp/verify", post(auth::totp_verify))
         .route("/auth/mfa/totp/status", get(auth::totp_status))
         // Protected Identity & Admin CRUD API
+        .route("/api/v1/admin/me", get(admin::admin_me))
         .route(
             "/api/v1/orgs",
             post(admin::create_org).get(admin::list_orgs),

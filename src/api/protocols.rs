@@ -362,8 +362,9 @@ pub async fn delete_saml_idp(
 
 pub async fn list_saml_keys(
     State(core): State<CoreServices>,
-    _principal: AdminPrincipal,
+    principal: AdminPrincipal,
 ) -> Result<Json<Vec<SamlSigningKey>>, ApiError> {
+    principal.require_super_admin()?;
     Ok(Json(core.storage.saml.list_keys().await?))
 }
 
@@ -371,6 +372,7 @@ pub async fn rotate_saml_key(
     State(core): State<CoreServices>,
     principal: AdminPrincipal,
 ) -> Result<Json<SamlSigningKey>, ApiError> {
+    principal.require_super_admin()?;
     let key = core.saml.rotate_signing_key(&principal.actor_id).await?;
     Ok(Json(key))
 }

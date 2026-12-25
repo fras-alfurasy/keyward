@@ -1,4 +1,5 @@
 pub mod gitops;
+pub mod keycloak_import;
 
 use crate::domain::oauth::SigningAlgorithm;
 use anyhow::{bail, Context, Result};

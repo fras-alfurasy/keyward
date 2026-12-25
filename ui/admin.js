@@ -7,6 +7,7 @@
   const state = {
     token: sessionStorage.getItem("keyward_admin_token") || "",
     connected: false,
+    principal: null, // { actor_id, auth_method, is_super_admin, scoped_org_id, roles, scopes }
     activeTab: "overview",
     activeOrgId: "",
     activeProjectId: "",
@@ -388,13 +389,23 @@
     if (state.connected) {
       statusBtn.classList.remove("locked");
       statusBtn.classList.add("connected");
-      statusLabel.textContent = "Admin Connected";
+      if (state.principal) {
+        if (state.principal.is_super_admin) {
+          statusLabel.textContent =
+            state.principal.auth_method === "oidc_jwt" ? "Super Admin (OIDC)" : "Super Admin";
+        } else {
+          const org = state.orgs.find((o) => o.id === state.principal.scoped_org_id);
+          statusLabel.textContent = org ? `Org Admin · ${org.slug}` : "Org Admin";
+        }
+      } else {
+        statusLabel.textContent = "Admin Connected";
+      }
       notice.classList.add("hidden");
       disconnectBtn.classList.remove("hidden");
     } else {
       statusBtn.classList.remove("connected");
       statusBtn.classList.add("locked");
-      statusLabel.textContent = "Connect Admin Key";
+      statusLabel.textContent = "Connect Admin";
       notice.classList.remove("hidden");
       disconnectBtn.classList.add("hidden");
     }
@@ -413,6 +424,7 @@
   function disconnectAdmin(notify = true) {
     state.token = "";
     state.connected = false;
+    state.principal = null;
     state.orgs = [];
     state.projects = [];
     state.users = [];
@@ -436,14 +448,18 @@
   async function connectWithKey(key, silent = false) {
     const trimmed = String(key || "").trim();
     if (!trimmed) {
-      toast("Please enter an Admin API key", "error");
+      toast("Please enter an Admin API key or OIDC token", "error");
       return false;
     }
     state.token = trimmed;
     try {
-      const orgs = await api("/api/v1/orgs");
+      const [me, orgs] = await Promise.all([
+        api("/api/v1/admin/me").catch(() => null),
+        api("/api/v1/orgs"),
+      ]);
       sessionStorage.setItem("keyward_admin_token", trimmed);
       state.connected = true;
+      state.principal = me;
       state.orgs = Array.isArray(orgs) ? orgs : [];
       if (!state.activeOrgId || !state.orgs.some((o) => o.id === state.activeOrgId)) {
         state.activeOrgId = state.orgs[0]?.id || "";
@@ -451,14 +467,137 @@
       updateAuthUI();
       closeAuthModal();
       await loadOrgScopeData();
-      if (!silent) toast("Connected to Keyward Admin API", "success");
+      if (!silent) {
+        const tier = me && !me.is_super_admin ? "Delegated Org Admin" : "Super Admin";
+        toast(`Connected as ${tier}`, "success");
+      }
       return true;
     } catch (err) {
       state.connected = false;
+      state.principal = null;
       state.token = "";
       sessionStorage.removeItem("keyward_admin_token");
       updateAuthUI();
       if (!silent) toast(err.message || "Authentication failed", "error");
+      return false;
+    }
+  }
+
+  function b64urlEncode(bytes) {
+    let bin = "";
+    bytes.forEach((b) => (bin += String.fromCharCode(b)));
+    return btoa(bin).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  }
+
+  function setAuthModalMode(mode) {
+    document.querySelectorAll(".auth-mode-tab").forEach((btn) => {
+      const active = btn.dataset.authMode === mode;
+      btn.classList.toggle("active", active);
+      btn.style.borderColor = active ? "var(--accent)" : "";
+      btn.style.color = active ? "var(--text)" : "";
+    });
+    document.querySelectorAll("[data-auth-panel]").forEach((panel) => {
+      panel.classList.toggle("hidden", panel.dataset.authPanel !== mode);
+    });
+  }
+
+  document.querySelectorAll(".auth-mode-tab").forEach((btn) => {
+    btn.addEventListener("click", () => setAuthModalMode(btn.dataset.authMode));
+  });
+
+  const oidcRedirectHint = $("oidc-admin-redirect-hint");
+  if (oidcRedirectHint) {
+    oidcRedirectHint.textContent = `${window.location.origin}/admin`;
+  }
+
+  const btnOidcCancel = $("btn-oidc-cancel");
+  if (btnOidcCancel) btnOidcCancel.addEventListener("click", closeAuthModal);
+
+  const formAdminOidc = $("form-admin-oidc");
+  if (formAdminOidc) {
+    formAdminOidc.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const orgSlug = $("oidc-admin-org").value.trim();
+        const clientId = $("oidc-admin-client").value.trim();
+        const scope = $("oidc-admin-scope").value.trim() || "openid profile email";
+        const redirectUri = `${window.location.origin}/admin`;
+
+        const verifierBytes = new Uint8Array(32);
+        crypto.getRandomValues(verifierBytes);
+        const verifier = b64urlEncode(verifierBytes);
+        const challengeDigest = await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(verifier)
+        );
+        const challenge = b64urlEncode(new Uint8Array(challengeDigest));
+        const stBytes = new Uint8Array(16);
+        crypto.getRandomValues(stBytes);
+        const oauthState = b64urlEncode(stBytes);
+
+        sessionStorage.setItem(
+          "keyward_admin_oidc_pkce",
+          JSON.stringify({ verifier, state: oauthState, clientId, redirectUri })
+        );
+
+        const params = new URLSearchParams({
+          org_slug: orgSlug,
+          response_type: "code",
+          client_id: clientId,
+          redirect_uri: redirectUri,
+          scope,
+          state: oauthState,
+          code_challenge: challenge,
+          code_challenge_method: "S256",
+        });
+        window.location.assign(`/login?${params.toString()}`);
+      } catch (err) {
+        toast(err.message || "Failed to start OIDC sign-in", "error");
+      }
+    });
+  }
+
+  async function maybeHandleOidcAdminCallback() {
+    const qs = new URLSearchParams(window.location.search);
+    const code = qs.get("code");
+    const returnedState = qs.get("state");
+    const errParam = qs.get("error");
+    if (errParam) {
+      toast(`OIDC login error: ${qs.get("error_description") || errParam}`, "error");
+      window.history.replaceState({}, "", "/admin");
+      return false;
+    }
+    if (!code) return false;
+
+    const raw = sessionStorage.getItem("keyward_admin_oidc_pkce");
+    sessionStorage.removeItem("keyward_admin_oidc_pkce");
+    window.history.replaceState({}, "", "/admin");
+    if (!raw) return false;
+
+    try {
+      const saved = JSON.parse(raw);
+      if (saved.state && returnedState !== saved.state) {
+        throw new Error("OIDC state mismatch — aborted for CSRF protection");
+      }
+      const body = new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: saved.clientId,
+        code,
+        redirect_uri: saved.redirectUri,
+        code_verifier: saved.verifier,
+      });
+      const resp = await fetch("/oauth2/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: body.toString(),
+      });
+      const tok = await resp.json();
+      if (!resp.ok || !tok.access_token) {
+        throw new Error(tok.error_description || tok.error || "Token exchange failed");
+      }
+      return await connectWithKey(tok.access_token, false);
+    } catch (err) {
+      toast(err.message || "OIDC admin sign-in failed", "error");
       return false;
     }
   }
@@ -4267,7 +4406,8 @@
     updateAuthUI();
     await loadPublicTelemetry();
 
-    if (state.token) {
+    const handledOidc = await maybeHandleOidcAdminCallback();
+    if (!handledOidc && state.token) {
       await connectWithKey(state.token, true);
     }
   }

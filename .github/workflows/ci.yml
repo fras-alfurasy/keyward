@@ -40,6 +40,35 @@ jobs:
           cargo clippy --lib --bins -- -D warnings
           cargo clippy --all-targets -- -A clippy::field_reassign_with_default -D warnings
 
+  postgres-integration-tests:
+    name: Live PostgreSQL 16 Integration Suite
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: keyward
+          POSTGRES_PASSWORD: keyward_ci_password
+          POSTGRES_DB: keyward_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run end-to-end integration tests against live PostgreSQL 16
+        env:
+          KEYWARD_TEST_DATABASE_URL: postgres://keyward:keyward_ci_password@127.0.0.1:5432/keyward_test
+        run: cargo test --no-default-features --features postgres,ldap,saml --test postgres_e2e -- --nocapture
+
   frontend-and-examples:
     name: Frontend & NovaShop Syntax Checks
     runs-on: ubuntu-latest

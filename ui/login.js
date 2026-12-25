@@ -69,9 +69,90 @@
   }
 
   function base64UrlEncode(bytes) {
+    const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     let bin = "";
-    bytes.forEach((b) => (bin += String.fromCharCode(b)));
+    arr.forEach((b) => (bin += String.fromCharCode(b)));
     return btoa(bin).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  }
+
+  function base64UrlDecode(str) {
+    const normalized = String(str || "").replaceAll("-", "+").replaceAll("_", "/");
+    const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+    const bin = atob(padded);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function prepareCreationOptions(raw) {
+    const pk = Object.assign({}, raw.publicKey || raw);
+    pk.challenge = base64UrlDecode(pk.challenge);
+    if (pk.user && pk.user.id) {
+      pk.user = Object.assign({}, pk.user, { id: base64UrlDecode(pk.user.id) });
+    }
+    if (Array.isArray(pk.excludeCredentials)) {
+      pk.excludeCredentials = pk.excludeCredentials.map((c) =>
+        Object.assign({}, c, { id: base64UrlDecode(c.id) })
+      );
+    }
+    return pk;
+  }
+
+  function prepareRequestOptions(raw) {
+    const pk = Object.assign({}, raw.publicKey || raw);
+    pk.challenge = base64UrlDecode(pk.challenge);
+    if (Array.isArray(pk.allowCredentials)) {
+      pk.allowCredentials = pk.allowCredentials.map((c) =>
+        Object.assign({}, c, { id: base64UrlDecode(c.id) })
+      );
+    }
+    return pk;
+  }
+
+  function serializeRegistrationCredential(cred) {
+    const resp = cred.response;
+    const payload = {
+      id: cred.id,
+      rawId: base64UrlEncode(cred.rawId),
+      type: cred.type,
+      response: {
+        attestationObject: base64UrlEncode(resp.attestationObject),
+        clientDataJSON: base64UrlEncode(resp.clientDataJSON),
+      },
+      extensions:
+        typeof cred.getClientExtensionResults === "function"
+          ? cred.getClientExtensionResults()
+          : {},
+    };
+    if (typeof resp.getTransports === "function") {
+      const transports = resp.getTransports();
+      if (Array.isArray(transports) && transports.length) {
+        payload.response.transports = transports;
+      }
+    }
+    return payload;
+  }
+
+  function serializeAssertionCredential(cred) {
+    const resp = cred.response;
+    const payload = {
+      id: cred.id,
+      rawId: base64UrlEncode(cred.rawId),
+      type: cred.type,
+      response: {
+        authenticatorData: base64UrlEncode(resp.authenticatorData),
+        clientDataJSON: base64UrlEncode(resp.clientDataJSON),
+        signature: base64UrlEncode(resp.signature),
+      },
+      extensions:
+        typeof cred.getClientExtensionResults === "function"
+          ? cred.getClientExtensionResults()
+          : {},
+    };
+    if (resp.userHandle && resp.userHandle.byteLength > 0) {
+      payload.response.userHandle = base64UrlEncode(resp.userHandle);
+    }
+    return payload;
   }
 
   function decodeJwtPayload(jwt) {
@@ -171,6 +252,48 @@
     }
   }
 
+  async function refreshPasskeys() {
+    const statusEl = document.getElementById("passkeys-status-text");
+    const boxEl = document.getElementById("passkeys-list-box");
+    if (!statusEl || !boxEl) return;
+    try {
+      const list = await apiJson("/auth/passkeys", { method: "GET" });
+      const items = Array.isArray(list) ? list : [];
+      if (!items.length) {
+        statusEl.textContent = "No passkeys enrolled yet. Add Touch ID, Face ID, or a hardware security key.";
+        boxEl.innerHTML = "";
+        return;
+      }
+      statusEl.textContent = `${items.length} enrolled passkey(s) on your account:`;
+      boxEl.innerHTML = items
+        .map((pk) => {
+          const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+          const created = pk.created_at ? new Date(pk.created_at).toLocaleDateString() : "";
+          return `<div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+            <div style="min-width:0;">
+              <div style="font-weight:600;font-size:13px;">${esc(pk.name || "Passkey")}</div>
+              <div class="muted" style="font-size:11.5px;margin-top:2px;">ID: <code>${esc((pk.credential_id || pk.id).slice(0, 18))}…</code>${created ? ` · Added ${esc(created)}` : ""}</div>
+            </div>
+            <button type="button" class="secondary" data-delete-passkey="${esc(pk.id)}" style="flex-shrink:0;padding:6px 10px;font-size:12px;">Remove</button>
+          </div>`;
+        })
+        .join("");
+      boxEl.querySelectorAll("[data-delete-passkey]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          try {
+            await apiJson(`/auth/passkeys/${btn.dataset.deletePasskey}`, { method: "DELETE" });
+            showAlert("Passkey removed.", "success");
+            await refreshPasskeys();
+          } catch (err) {
+            showAlert(err.message);
+          }
+        });
+      });
+    } catch (err) {
+      statusEl.textContent = `Could not load passkeys: ${err.message}`;
+    }
+  }
+
   async function refreshTotpStatus() {
     const statusEl = document.getElementById("totp-status-text");
     try {
@@ -220,6 +343,7 @@
         2
       );
       showStep("complete");
+      refreshPasskeys();
       refreshTotpStatus();
       refreshActiveSessions();
       refreshConnectedAgents();
@@ -325,20 +449,80 @@
       showAlert("Enter your email or username first to start passkey sign-in.");
       return;
     }
+    if (!window.PublicKeyCredential || !navigator.credentials) {
+      showAlert("WebAuthn Passkeys require a modern browser on HTTPS or localhost.");
+      return;
+    }
     try {
+      clearAlert();
       const startView = await apiJson(`/api/v1/flows/${flowId}/submit`, {
         method: "POST",
         body: JSON.stringify({ action: "passkey_start", identifier }),
       });
-      if (!window.PublicKeyCredential || !startView.passkey_challenge) {
-        showAlert("WebAuthn Passkeys are not supported in this browser context.");
+      const ch = startView.passkey_challenge;
+      if (!ch || !ch.public_key) {
+        showAlert("Server did not return a WebAuthn authentication challenge.");
         return;
       }
-      showAlert("Passkey challenge issued. Complete verification with your authenticator.", "info");
+      showAlert("Touch your authenticator or confirm passkey prompt...", "info");
+      const publicKey = prepareRequestOptions(ch.public_key);
+      const assertion = await navigator.credentials.get({ publicKey });
+      if (!assertion) {
+        showAlert("Passkey authentication was cancelled.");
+        return;
+      }
+      const finishView = await apiJson(`/api/v1/flows/${flowId}/submit`, {
+        method: "POST",
+        body: JSON.stringify({
+          action: "passkey",
+          challenge_id: ch.challenge_id,
+          credential: serializeAssertionCredential(assertion),
+        }),
+      });
+      renderFlow(finishView);
     } catch (err) {
-      showAlert(err.message);
+      showAlert(err.name === "NotAllowedError" ? "Passkey prompt was cancelled or timed out." : err.message);
     }
   });
+
+  const btnPasskeyEnroll = document.getElementById("btn-passkey-enroll");
+  if (btnPasskeyEnroll) {
+    btnPasskeyEnroll.addEventListener("click", async () => {
+      if (!window.PublicKeyCredential || !navigator.credentials) {
+        showAlert("WebAuthn Passkeys require a modern browser on HTTPS or localhost.");
+        return;
+      }
+      try {
+        clearAlert();
+        const started = await apiJson("/auth/passkeys/register/start", {
+          method: "POST",
+          body: "{}",
+        });
+        showAlert("Complete passkey registration on your device...", "info");
+        const publicKey = prepareCreationOptions(started.public_key);
+        const credential = await navigator.credentials.create({ publicKey });
+        if (!credential) {
+          showAlert("Passkey registration was cancelled.");
+          return;
+        }
+        const deviceNameInput = document.getElementById("passkey-device-name");
+        const deviceName = deviceNameInput ? deviceNameInput.value.trim() : "";
+        await apiJson("/auth/passkeys/register/finish", {
+          method: "POST",
+          body: JSON.stringify({
+            challenge_id: started.challenge_id,
+            name: deviceName || "Browser Passkey",
+            credential: serializeRegistrationCredential(credential),
+          }),
+        });
+        if (deviceNameInput) deviceNameInput.value = "";
+        showAlert("Passkey enrolled successfully! You can now sign in passwordlessly.", "success");
+        await refreshPasskeys();
+      } catch (err) {
+        showAlert(err.name === "NotAllowedError" ? "Passkey enrollment was cancelled or timed out." : err.message);
+      }
+    });
+  }
 
   document.getElementById("form-totp").addEventListener("submit", async (e) => {
     e.preventDefault();

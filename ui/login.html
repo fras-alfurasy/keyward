@@ -154,6 +154,16 @@
 
         <hr style="border:0; border-top:1px solid var(--border); margin:16px 0;" />
 
+        <h2>Passkeys (WebAuthn / FIDO2)</h2>
+        <p class="muted" id="passkeys-status-text">Checking enrolled passkeys...</p>
+        <div id="passkeys-list-box" style="display:flex; flex-direction:column; gap:8px; margin-bottom:10px;"></div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <input id="passkey-device-name" type="text" placeholder="Device name (e.g. MacBook Touch ID)" style="margin:0; flex:1;" />
+          <button id="btn-passkey-enroll" type="button" class="secondary" style="flex-shrink:0;">Enroll Passkey</button>
+        </div>
+
+        <hr style="border:0; border-top:1px solid var(--border); margin:16px 0;" />
+
         <h2>Two-Factor Authentication (TOTP)</h2>
         <p class="muted" id="totp-status-text">Checking TOTP status...</p>
         <button id="btn-totp-enroll" type="button" class="secondary">Enroll TOTP Authenticator</button>

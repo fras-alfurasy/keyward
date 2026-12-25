@@ -20,6 +20,29 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+// ---- Admin Identity Introspection ----
+
+#[derive(Debug, Serialize)]
+pub struct AdminMeResponse {
+    pub actor_id: String,
+    pub auth_method: String,
+    pub is_super_admin: bool,
+    pub scoped_org_id: Option<OrgId>,
+    pub roles: Vec<String>,
+    pub scopes: Vec<String>,
+}
+
+pub async fn admin_me(principal: AdminPrincipal) -> Json<AdminMeResponse> {
+    Json(AdminMeResponse {
+        actor_id: principal.actor_id.clone(),
+        auth_method: principal.auth_method.clone(),
+        is_super_admin: principal.is_super_admin(),
+        scoped_org_id: principal.scoped_org_id(),
+        roles: principal.roles,
+        scopes: principal.scopes,
+    })
+}
+
 // ---- Organizations ----
 
 #[derive(Debug, Deserialize)]
@@ -40,6 +63,7 @@ pub async fn create_org(
     headers: HeaderMap,
     Json(req): Json<CreateOrgRequest>,
 ) -> Result<(StatusCode, Json<Organization>), ApiError> {
+    principal.require_super_admin()?;
     if req.name.trim().is_empty() || req.slug.trim().is_empty() {
         return Err(ApiError(DomainError::InvalidRequest(
             "name and slug are required".to_string(),
@@ -73,8 +97,12 @@ pub async fn create_org(
 
 pub async fn list_orgs(
     State(core): State<CoreServices>,
-    _principal: AdminPrincipal,
+    principal: AdminPrincipal,
 ) -> Result<Json<Vec<Organization>>, ApiError> {
+    if let Some(org_id) = principal.scoped_org_id() {
+        let org = core.storage.orgs.get_by_id(org_id).await?;
+        return Ok(Json(org.into_iter().collect()));
+    }
     Ok(Json(core.storage.orgs.list().await?))
 }
 
@@ -117,9 +145,10 @@ pub async fn update_org(
 
 pub async fn delete_org(
     State(core): State<CoreServices>,
-    _principal: AdminPrincipal,
+    principal: AdminPrincipal,
     Path(org_id): Path<OrgId>,
 ) -> Result<StatusCode, ApiError> {
+    principal.require_super_admin()?;
     let deleted = core.storage.orgs.delete(org_id).await?;
     if !deleted {
         return Err(ApiError(DomainError::NotFound(format!(
@@ -821,8 +850,9 @@ pub struct RotateKeyResponse {
 
 pub async fn rotate_signing_key(
     State(core): State<CoreServices>,
-    _principal: AdminPrincipal,
+    principal: AdminPrincipal,
 ) -> Result<Json<RotateKeyResponse>, ApiError> {
+    principal.require_super_admin()?;
     let active_kid = core.keys.rotate_key().await?;
     Ok(Json(RotateKeyResponse { active_kid }))
 }

@@ -25,6 +25,36 @@ pub enum Command {
         #[command(subcommand)]
         action: ConfigCommand,
     },
+    /// Import identity configurations from external IdPs (e.g. Keycloak)
+    Import {
+        #[command(subcommand)]
+        source: ImportCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ImportCommand {
+    /// Convert a Keycloak realm export JSON into Keyward declarative GitOps YAML
+    Keycloak {
+        /// Path to Keycloak realm export JSON file (e.g. realm-export.json)
+        #[arg(short, long)]
+        file: PathBuf,
+        /// Optional output file path for generated Keyward YAML (defaults to stdout)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Override the generated organization slug (defaults to sanitized realm name)
+        #[arg(long)]
+        org_slug: Option<String>,
+        /// Default project slug to group imported roles and clients
+        #[arg(long, default_value = "default")]
+        project_slug: String,
+        /// Include Keycloak internal system clients (account, admin-cli, etc.)
+        #[arg(long)]
+        include_system_clients: bool,
+        /// Embed plaintext client secrets directly in YAML (default uses client_secret_env)
+        #[arg(long)]
+        include_secrets: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

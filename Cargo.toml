@@ -2,8 +2,12 @@
 name = "keyward"
 version = "0.1.0"
 edition = "2021"
-description = "High-performance, single-binary, multi-tenant Identity Provider (IdP) in Rust"
+description = "High-performance, single-binary, multi-tenant Identity Provider (IdP) in Rust with OAuth 2.1, OIDC, Passkeys, SAML 2.0, LDAP, Wasmtime Hooks, and AI Agent/MCP Identity"
 license = "Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/fras-alfurasy/keyward"
+keywords = ["oauth2", "oidc", "identity", "passkeys", "mcp"]
+categories = ["authentication", "web-programming::http-server"]
 
 [features]
 default = ["sqlite", "ldap", "saml"]
