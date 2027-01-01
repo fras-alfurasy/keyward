@@ -4,6 +4,27 @@ All notable changes to **Keyward** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2027-01-01
+
+OIDC Core 1.0 compliance, hardened External SSO brokering (Google, GitHub, Microsoft, Okta, Generic OIDC), and a unified 8-point grid design system across all embedded UIs.
+
+### Added
+- **OIDC Core 1.0 Compliance & `RS256` Interoperability**:
+  - Full `RS256` 2048-bit key auto-generation and PKCS#8 / PKCS#1 RSA PEM loading (`KEYWARD_SIGNING_ALGORITHM=RS256`) across all feature builds, publishing RFC 7517 `kty: "RSA"` JWKs.
+  - Silent authentication (`prompt=none`) returning `redirect_uri?error=login_required&state=...` without displaying login UI, plus `max_age` freshness validation.
+  - Real session `auth_time` persistence (`0009_phase12_oidc_auth_time.sql` for SQLite & PostgreSQL) emitted in ID tokens.
+  - `POST /oauth2/userinfo` support alongside `GET` (OIDC Core §5.3.1), routed through `verify_access_token()` so revoked/suspended AI agent tokens are blocked live.
+  - RFC 6749 §4.1.2.1 browser authorize error redirects (strictly gated on pre-validated `client_id` + `redirect_uri`) and complete Discovery metadata (`auth_time`, `response_modes_supported`, `claims_parameter_supported`, `request_parameter_supported`).
+- **External SSO Hardening (Google, GitHub, Microsoft, Okta, Generic OIDC)**:
+  - GitHub `/user/emails` fallback resolving primary verified emails for private-email GitHub accounts and `auto_link_verified_email`.
+  - Constant-time upstream `id_token` `nonce` verification (OIDC Core §3.1.3.7).
+  - Open-redirect protection on `redirect_after` plus automatic `/oauth2/authorize` round-trip forwarding from `/login` SSO buttons.
+  - Graceful `?error=access_denied` cancel redirects and automatic OIDC Discovery (`/.well-known/openid-configuration`) when creating Okta / Generic OIDC providers from `issuer_url` (exposed directly in the Admin Console SSO drawer).
+- **Unified Frontend Design System ([ui/tokens.css](ui/tokens.css))**:
+  - Consolidated Landing (`/`), Docs (`/docs`), Admin Console (`/admin`), Hosted Login (`/login`), and Device Activation (`/device`) onto one solid dark/light color system, strict 8-point spacing grid (`256px` sidebar, `64px` topbar, `40px` controls), modular typographic hierarchy with `tabular-nums`, 4-tier surface elevation, and consistent component styling.
+- **Brand & Demo Polish**:
+  - Added 1280×640 GitHub social preview banner (`docs/social-preview.png`) and formatted bold order summaries in the NovaShop AI Shopping Assistant chat UI.
+
 ## [0.1.0] - 2026-12-25
 
 Initial public open-source release of **Keyward** — a single-binary, multi-tenant Identity Provider in Rust.

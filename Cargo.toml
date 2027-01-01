@@ -1,6 +1,6 @@
 [package]
 name = "keyward"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "High-performance, single-binary, multi-tenant Identity Provider (IdP) in Rust with OAuth 2.1, OIDC, Passkeys, SAML 2.0, LDAP, Wasmtime Hooks, and AI Agent/MCP Identity"
 license = "Apache-2.0"
