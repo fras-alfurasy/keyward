@@ -547,6 +547,7 @@ impl FlowService {
                     &req,
                     user.id,
                     user.org_id,
+                    Utc::now(),
                     RequestMeta {
                         ip_address: ctx.ip_address.clone(),
                         user_agent: ctx.user_agent.clone(),

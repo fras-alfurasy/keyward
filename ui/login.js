@@ -380,11 +380,27 @@
         apiJson(`/auth/sso/providers?org_slug=${encodeURIComponent(orgSlug)}`, { method: "GET" }).catch(() => []),
         apiJson(`/auth/saml/providers?org_slug=${encodeURIComponent(orgSlug)}`, { method: "GET" }).catch(() => []),
       ]);
+      const oauth = oauthParamsFromUrl();
+      let redirectQuery = "";
+      if (oauth && oauth.client_id && oauth.redirect_uri) {
+        const p = new URLSearchParams({
+          response_type: oauth.response_type || "code",
+          client_id: oauth.client_id,
+          redirect_uri: oauth.redirect_uri,
+        });
+        if (oauth.scope) p.set("scope", oauth.scope);
+        if (oauth.state) p.set("state", oauth.state);
+        if (oauth.nonce) p.set("nonce", oauth.nonce);
+        if (oauth.code_challenge) p.set("code_challenge", oauth.code_challenge);
+        if (oauth.code_challenge_method) p.set("code_challenge_method", oauth.code_challenge_method);
+        if (oauth.resource) p.set("resource", oauth.resource);
+        redirectQuery = `&redirect_after=${encodeURIComponent(`/oauth2/authorize?${p.toString()}`)}`;
+      }
       const links = [];
       if (Array.isArray(oidcProviders)) {
         oidcProviders.forEach((p) => {
           links.push(
-            `<a class="secondary full" style="display:block;text-align:center;text-decoration:none;padding:10px;border-radius:8px;border:1px solid var(--border);color:inherit;font-size:13.5px;font-weight:600;" href="/auth/sso/${encodeURIComponent(p.slug)}/start?org_slug=${encodeURIComponent(orgSlug)}">Continue with ${p.name.replace(/</g, "&lt;")}</a>`
+            `<a class="secondary full" style="display:block;text-align:center;text-decoration:none;padding:10px;border-radius:8px;border:1px solid var(--border);color:inherit;font-size:13.5px;font-weight:600;" href="/auth/sso/${encodeURIComponent(p.slug)}/start?org_slug=${encodeURIComponent(orgSlug)}${redirectQuery}">Continue with ${p.name.replace(/</g, "&lt;")}</a>`
           );
         });
       }

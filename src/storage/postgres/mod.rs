@@ -848,6 +848,7 @@ struct AuthCodeRow {
     code_challenge_method: String,
     nonce: Option<String>,
     resource: Option<String>,
+    auth_time: Option<DateTime<Utc>>,
     expires_at: DateTime<Utc>,
     used_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
@@ -866,6 +867,7 @@ impl From<AuthCodeRow> for AuthorizationCode {
             code_challenge_method: r.code_challenge_method,
             nonce: r.nonce,
             resource: r.resource,
+            auth_time: r.auth_time,
             expires_at: r.expires_at,
             used_at: r.used_at,
             created_at: r.created_at,
@@ -878,8 +880,8 @@ impl AuthCodeRepository for PostgresStorage {
     async fn create(&self, code: &AuthorizationCode) -> Result<(), DomainError> {
         sqlx::query(
             "INSERT INTO authorization_codes
-             (code_hash, client_id, user_id, org_id, redirect_uri, scope, code_challenge, code_challenge_method, nonce, resource, expires_at, used_at, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+             (code_hash, client_id, user_id, org_id, redirect_uri, scope, code_challenge, code_challenge_method, nonce, resource, auth_time, expires_at, used_at, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
         )
         .bind(&code.code_hash)
         .bind(&code.client_id)
@@ -891,6 +893,7 @@ impl AuthCodeRepository for PostgresStorage {
         .bind(&code.code_challenge_method)
         .bind(&code.nonce)
         .bind(&code.resource)
+        .bind(code.auth_time)
         .bind(code.expires_at)
         .bind(code.used_at)
         .bind(code.created_at)
@@ -902,7 +905,7 @@ impl AuthCodeRepository for PostgresStorage {
 
     async fn get_by_hash(&self, code_hash: &str) -> Result<Option<AuthorizationCode>, DomainError> {
         let row = sqlx::query_as::<_, AuthCodeRow>(
-            "SELECT code_hash, client_id, user_id, org_id, redirect_uri, scope, code_challenge, code_challenge_method, nonce, resource, expires_at, used_at, created_at
+            "SELECT code_hash, client_id, user_id, org_id, redirect_uri, scope, code_challenge, code_challenge_method, nonce, resource, auth_time, expires_at, used_at, created_at
              FROM authorization_codes WHERE code_hash = $1",
         )
         .bind(code_hash)

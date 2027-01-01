@@ -229,6 +229,9 @@ impl OidcService {
             "backchannel_logout_supported": true,
             "backchannel_logout_session_supported": true,
             "response_types_supported": ["code"],
+            "response_modes_supported": ["query"],
+            "claims_parameter_supported": false,
+            "request_parameter_supported": false,
             "grant_types_supported": [
                 "authorization_code",
                 "client_credentials",
@@ -252,6 +255,7 @@ impl OidcService {
                 "aud",
                 "exp",
                 "iat",
+                "auth_time",
                 "nonce",
                 "email",
                 "email_verified",
@@ -266,6 +270,30 @@ impl OidcService {
 
     pub async fn jwks(&self) -> serde_json::Value {
         self.keys.public_jwks().await
+    }
+
+    /// Verifies that `client_id` exists and `redirect_uri` is an exact registered callback.
+    /// Per RFC 6749 §4.1.2.1 & OIDC Core §3.1.2.6, authorization errors may ONLY be redirected
+    /// to `redirect_uri` after this check succeeds.
+    pub async fn validate_client_and_redirect_uri(
+        &self,
+        client_id: &str,
+        redirect_uri: &str,
+    ) -> Result<OAuthClient, DomainError> {
+        let client = self
+            .storage
+            .clients
+            .get_by_client_id(client_id)
+            .await?
+            .ok_or_else(|| DomainError::InvalidClient("unknown client_id".to_string()))?;
+
+        if !client.allows_redirect_uri(redirect_uri) {
+            return Err(DomainError::InvalidRequest(
+                "redirect_uri is not registered for this client".to_string(),
+            ));
+        }
+
+        Ok(client)
     }
 
     pub async fn validate_authorize_request(
@@ -351,6 +379,7 @@ impl OidcService {
         req: &ValidatedAuthorizeRequest,
         user_id: UserId,
         user_org_id: OrgId,
+        auth_time: chrono::DateTime<Utc>,
         meta: RequestMeta,
     ) -> Result<String, DomainError> {
         if user_org_id != req.org_id {
@@ -374,6 +403,7 @@ impl OidcService {
             code_challenge_method: req.code_challenge_method.clone(),
             nonce: req.nonce.clone(),
             resource: req.resource.clone(),
+            auth_time: Some(auth_time),
             expires_at,
             used_at: None,
             created_at: now,
@@ -684,6 +714,7 @@ impl OidcService {
                     client,
                     &scopes,
                     code.nonce.clone(),
+                    code.auth_time.unwrap_or(code.created_at).timestamp(),
                     access.roles,
                     access.permissions,
                     custom_claims,
@@ -1210,6 +1241,7 @@ impl OidcService {
                     client,
                     &effective_scopes,
                     None,
+                    now.timestamp(),
                     access.roles,
                     access.permissions,
                     custom_claims,
@@ -1386,15 +1418,7 @@ impl OidcService {
     }
 
     pub async fn userinfo(&self, access_token: &str) -> Result<UserInfoResponse, DomainError> {
-        let issuer = self.config.issuer();
-        let claims = self
-            .keys
-            .verify_jwt::<AccessTokenClaims>(access_token, &issuer)
-            .await?;
-
-        if claims.token_use != "access" {
-            return Err(DomainError::Unauthorized("invalid token type".to_string()));
-        }
+        let claims = self.verify_access_token(access_token).await?;
 
         let scopes = parse_scope_list(Some(&claims.scope));
         if !scopes.iter().any(|s| s == "openid") {
@@ -1580,6 +1604,7 @@ impl OidcService {
         client: &OAuthClient,
         scopes: &[String],
         nonce: Option<String>,
+        auth_time: i64,
         roles: Vec<String>,
         permissions: Vec<String>,
         extra: Map<String, Value>,
@@ -1595,7 +1620,7 @@ impl OidcService {
             aud: client.client_id.clone(),
             exp: exp.timestamp(),
             iat: now.timestamp(),
-            auth_time: now.timestamp(),
+            auth_time,
             org_id: user.org_id.to_string(),
             nonce,
             email: include_email.then(|| user.email.clone()),
@@ -1877,6 +1902,7 @@ impl OidcService {
                     client,
                     &scopes,
                     None,
+                    now.timestamp(),
                     access.roles,
                     access.permissions,
                     extra_claims,

@@ -35,6 +35,7 @@ pub struct AuthorizeQuery {
     pub code_challenge_method: Option<String>,
     pub resource: Option<String>,
     pub prompt: Option<String>,
+    pub max_age: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -52,11 +53,45 @@ pub struct AuthorizeForm {
     pub approve: Option<bool>,
 }
 
+fn build_authorize_error_redirect(
+    redirect_uri: &str,
+    error: &str,
+    description: &str,
+    state: Option<&str>,
+) -> Result<Response, OAuthError> {
+    let mut url = Url::parse(redirect_uri)
+        .map_err(|e| DomainError::InvalidRequest(format!("invalid redirect_uri: {e}")))?;
+    {
+        let mut pairs = url.query_pairs_mut();
+        pairs.append_pair("error", error);
+        pairs.append_pair("error_description", description);
+        if let Some(st) = state {
+            pairs.append_pair("state", st);
+        }
+    }
+    Ok(Redirect::to(url.as_str()).into_response())
+}
+
 pub async fn authorize_get(
     State(core): State<CoreServices>,
     headers: HeaderMap,
     Query(query): Query<AuthorizeQuery>,
 ) -> Result<Response, OAuthError> {
+    let wants_html = headers
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .map(|a| a.contains("text/html"))
+        .unwrap_or(false);
+
+    // Per RFC 6749 §4.1.2.1 & OIDC Core §3.1.2.6: verify client_id + exact redirect_uri FIRST.
+    // Never redirect errors to an unverified redirect_uri.
+    core.oidc
+        .validate_client_and_redirect_uri(&query.client_id, &query.redirect_uri)
+        .await?;
+
+    let state_clone = query.state.clone();
+    let redirect_uri_clone = query.redirect_uri.clone();
+
     let params = AuthorizeParams {
         response_type: query.response_type,
         client_id: query.client_id,
@@ -69,27 +104,76 @@ pub async fn authorize_get(
         resource: query.resource,
     };
 
-    let validated = core.oidc.validate_authorize_request(&params).await?;
+    let validated = match core.oidc.validate_authorize_request(&params).await {
+        Ok(v) => v,
+        Err(err) if wants_html => {
+            let (code, desc) = match &err {
+                DomainError::UnsupportedResponseType(d) => ("unsupported_response_type", d.as_str()),
+                DomainError::InvalidScope(d) => ("invalid_scope", d.as_str()),
+                DomainError::UnauthorizedClient(d) => ("unauthorized_client", d.as_str()),
+                DomainError::AccessDenied(d) => ("access_denied", d.as_str()),
+                DomainError::InvalidRequest(d) => ("invalid_request", d.as_str()),
+                _ => return Err(OAuthError(err)),
+            };
+            return build_authorize_error_redirect(
+                &redirect_uri_clone,
+                code,
+                desc,
+                state_clone.as_deref(),
+            );
+        }
+        Err(err) => return Err(OAuthError(err)),
+    };
 
-    let wants_html = headers
-        .get(header::ACCEPT)
-        .and_then(|v| v.to_str().ok())
-        .map(|a| a.contains("text/html"))
-        .unwrap_or(false);
+    let prompts: Vec<&str> = query
+        .prompt
+        .as_deref()
+        .unwrap_or("")
+        .split_whitespace()
+        .collect();
+    let prompt_none = prompts.contains(&"none");
+    let prompt_login = prompts.contains(&"login");
 
-    let force_login = query.prompt.as_deref() == Some("login");
+    // OIDC Core §3.1.2.1: `prompt=none` cannot be combined with other prompt values
+    if prompt_none && prompts.len() > 1 {
+        return build_authorize_error_redirect(
+            &validated.redirect_uri,
+            "invalid_request",
+            "prompt=none cannot be combined with other prompt values",
+            validated.state.as_deref(),
+        );
+    }
 
     let session = match extract_session_cookie(&headers) {
         Some(raw_session) => core.auth.get_active_session(&raw_session).await.ok(),
         None => None,
     };
 
-    let needs_browser_login = wants_html
-        && (force_login
-            || session
-                .as_ref()
-                .map(|s| s.org_id != validated.org_id)
-                .unwrap_or(true));
+    // OIDC Core §3.1.2.1: enforce `max_age` freshness against real session authentication time
+    let session_too_old = match (&session, query.max_age) {
+        (Some(s), Some(max_age)) => {
+            let age_secs = (chrono::Utc::now() - s.created_at).num_seconds();
+            age_secs > max_age as i64
+        }
+        _ => false,
+    };
+
+    let has_valid_org_session = session
+        .as_ref()
+        .map(|s| s.org_id == validated.org_id && !session_too_old)
+        .unwrap_or(false);
+
+    // OIDC Core §3.1.2.1: `prompt=none` MUST NEVER display a login page — return login_required redirect
+    if prompt_none && !has_valid_org_session {
+        return build_authorize_error_redirect(
+            &validated.redirect_uri,
+            "login_required",
+            "end-user authentication is required",
+            validated.state.as_deref(),
+        );
+    }
+
+    let needs_browser_login = wants_html && (prompt_login || !has_valid_org_session);
 
     if needs_browser_login {
         let org_slug = core
@@ -126,8 +210,8 @@ pub async fn authorize_get(
         return Ok(Redirect::to(&format!("/login?{encoded}")).into_response());
     }
 
-    let Some(session) = session else {
-        if extract_session_cookie(&headers).is_some() {
+    let Some(session) = session.filter(|_| !session_too_old && !prompt_login) else {
+        if extract_session_cookie(&headers).is_some() && !session_too_old && !prompt_login {
             return Err(OAuthError(DomainError::Unauthorized(
                 "session expired or invalid".to_string(),
             )));
@@ -149,6 +233,7 @@ pub async fn authorize_get(
             &validated,
             session.user_id,
             session.org_id,
+            session.created_at,
             extract_request_meta(&headers),
         )
         .await?;
@@ -212,6 +297,7 @@ pub async fn authorize_post(
             &validated,
             session.user_id,
             session.org_id,
+            session.created_at,
             extract_request_meta(&headers),
         )
         .await?;

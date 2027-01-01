@@ -52,8 +52,10 @@ pub async fn sso_start(
 
 #[derive(Debug, Deserialize)]
 pub struct SsoCallbackQuery {
-    pub code: String,
-    pub state: String,
+    pub code: Option<String>,
+    pub state: Option<String>,
+    pub error: Option<String>,
+    pub error_description: Option<String>,
     pub format: Option<String>,
 }
 
@@ -63,13 +65,45 @@ pub async fn sso_callback(
     Path(provider_slug): Path<String>,
     Query(q): Query<SsoCallbackQuery>,
 ) -> Result<Response, ApiError> {
+    let wants_json = q.format.as_deref() == Some("json")
+        || headers
+            .get(header::ACCEPT)
+            .and_then(|v| v.to_str().ok())
+            .map(|a| a.contains("application/json"))
+            .unwrap_or(false);
+
+    if let Some(err_code) = q.error.as_deref().filter(|s| !s.trim().is_empty()) {
+        let desc = q
+            .error_description
+            .as_deref()
+            .unwrap_or("External SSO sign-in was cancelled or denied");
+        if wants_json {
+            return Err(ApiError(DomainError::AccessDenied(format!(
+                "upstream SSO error '{err_code}': {desc}"
+            ))));
+        }
+        let encoded = serde_urlencoded::to_string([
+            ("error", err_code),
+            ("error_description", desc),
+        ])
+        .unwrap_or_default();
+        return Ok(Redirect::to(&format!("/login?{encoded}")).into_response());
+    }
+
+    let code = q.code.as_deref().filter(|s| !s.trim().is_empty()).ok_or_else(|| {
+        DomainError::InvalidRequest("missing required 'code' parameter in SSO callback".to_string())
+    })?;
+    let state = q.state.as_deref().filter(|s| !s.trim().is_empty()).ok_or_else(|| {
+        DomainError::InvalidRequest("missing required 'state' parameter in SSO callback".to_string())
+    })?;
+
     let meta = extract_request_meta(&headers);
     let out = core
         .sso
         .handle_callback(
             &provider_slug,
-            &q.code,
-            &q.state,
+            code,
+            state,
             LoginContext {
                 ip_address: meta.ip_address,
                 user_agent: meta.user_agent,
@@ -82,13 +116,6 @@ pub async fn sso_callback(
         core.config.tokens.session_ttl_secs,
         core.config.secure_cookies(),
     );
-
-    let wants_json = q.format.as_deref() == Some("json")
-        || headers
-            .get(header::ACCEPT)
-            .and_then(|v| v.to_str().ok())
-            .map(|a| a.contains("application/json"))
-            .unwrap_or(false);
 
     let mut resp = if wants_json {
         Json(json!({
@@ -158,26 +185,63 @@ pub async fn create_idp(
     let provider_type = ProviderType::from_str(req.provider_type.trim())?;
     let defaults = provider_type.default_endpoints();
 
+    let missing_any_endpoint = req
+        .authorization_url
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .is_empty()
+        || req
+            .token_url
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+        || req
+            .userinfo_url
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty();
+
+    let discovered = if defaults.is_none() && missing_any_endpoint {
+        if let Some(issuer) = req
+            .issuer_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(core.sso.discover_oidc_endpoints(issuer).await?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     let authorization_url = req
         .authorization_url
         .filter(|s| !s.trim().is_empty())
         .or_else(|| defaults.as_ref().map(|d| d.0.to_string()))
+        .or_else(|| discovered.as_ref().map(|d| d.authorization_url.clone()))
         .ok_or_else(|| {
-            DomainError::InvalidRequest("authorization_url is required for this provider_type".to_string())
+            DomainError::InvalidRequest("authorization_url (or issuer_url for OIDC discovery) is required for this provider_type".to_string())
         })?;
     let token_url = req
         .token_url
         .filter(|s| !s.trim().is_empty())
         .or_else(|| defaults.as_ref().map(|d| d.1.to_string()))
+        .or_else(|| discovered.as_ref().map(|d| d.token_url.clone()))
         .ok_or_else(|| {
-            DomainError::InvalidRequest("token_url is required for this provider_type".to_string())
+            DomainError::InvalidRequest("token_url (or issuer_url for OIDC discovery) is required for this provider_type".to_string())
         })?;
     let userinfo_url = req
         .userinfo_url
         .filter(|s| !s.trim().is_empty())
         .or_else(|| defaults.as_ref().map(|d| d.2.to_string()))
+        .or_else(|| discovered.as_ref().map(|d| d.userinfo_url.clone()))
         .ok_or_else(|| {
-            DomainError::InvalidRequest("userinfo_url is required for this provider_type".to_string())
+            DomainError::InvalidRequest("userinfo_url (or issuer_url for OIDC discovery) is required for this provider_type".to_string())
         })?;
 
     let scopes = if !req.scopes.is_empty() {

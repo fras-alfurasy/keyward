@@ -168,6 +168,7 @@ pub struct AuthorizationCode {
     pub code_challenge_method: String,
     pub nonce: Option<String>,
     pub resource: Option<String>,
+    pub auth_time: Option<DateTime<Utc>>,
     pub expires_at: DateTime<Utc>,
     pub used_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,

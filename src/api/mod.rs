@@ -101,7 +101,7 @@ pub fn build_router(core: CoreServices) -> Router {
         .route("/oauth2/token", post(oauth::token))
         .route("/oauth2/revoke", post(oauth::revoke))
         .route("/oauth2/introspect", post(oauth::introspect))
-        .route("/oauth2/userinfo", get(oauth::userinfo))
+        .route("/oauth2/userinfo", get(oauth::userinfo).post(oauth::userinfo))
         .route(
             "/oauth2/device_authorization",
             post(oauth::device_authorization),

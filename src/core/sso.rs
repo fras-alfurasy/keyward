@@ -1,7 +1,7 @@
 use crate::config::AppConfig;
 use crate::core::audit::AuditService;
 use crate::core::auth::{AuthService, LoginContext, LoginOutput};
-use crate::core::crypto::{generate_random_token, sha256_b64url, SecretCipher};
+use crate::core::crypto::{constant_time_eq, generate_random_token, sha256_b64url, SecretCipher};
 use crate::core::notifier::NotifierService;
 use crate::domain::audit::AuditLogEntry;
 use crate::domain::error::DomainError;
@@ -11,10 +11,33 @@ use crate::domain::federation::{
 use crate::domain::ids::{ExternalIdentityId, UserId};
 use crate::domain::user::User;
 use crate::storage::Storage;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use chrono::{Duration, Utc};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use url::Url;
+
+/// Discovered OIDC provider endpoints from `{issuer}/.well-known/openid-configuration`.
+#[derive(Debug, Clone)]
+pub struct DiscoveredOidcEndpoints {
+    pub authorization_url: String,
+    pub token_url: String,
+    pub userinfo_url: String,
+}
+
+/// Validates that `redirect_after` is a safe relative application path (preventing open redirects).
+pub fn sanitize_redirect_after(raw: Option<String>) -> Result<Option<String>, DomainError> {
+    let Some(val) = raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if !val.starts_with('/') || val.starts_with("//") || val.contains('\r') || val.contains('\n') {
+        return Err(DomainError::InvalidRequest(
+            "redirect_after must be a relative path starting with '/'".to_string(),
+        ));
+    }
+    Ok(Some(val))
+}
 
 #[derive(Clone)]
 pub struct SsoService {
@@ -79,6 +102,80 @@ impl SsoService {
         )
     }
 
+    /// Auto-discover authorization, token, and userinfo URLs from an upstream OIDC issuer's
+    /// `/.well-known/openid-configuration` document (useful for Okta, Auth0, Keycloak, Entra ID).
+    pub async fn discover_oidc_endpoints(
+        &self,
+        issuer_url: &str,
+    ) -> Result<DiscoveredOidcEndpoints, DomainError> {
+        let trimmed = issuer_url.trim().trim_end_matches('/');
+        if trimmed.is_empty() {
+            return Err(DomainError::InvalidRequest(
+                "issuer_url must be non-empty".to_string(),
+            ));
+        }
+        let well_known = format!("{trimmed}/.well-known/openid-configuration");
+        let resp = self
+            .http
+            .get(&well_known)
+            .header("Accept", "application/json")
+            .send()
+            .await
+            .map_err(|e| {
+                DomainError::InvalidRequest(format!(
+                    "failed to fetch OIDC discovery document '{well_known}': {e}"
+                ))
+            })?;
+
+        if !resp.status().is_success() {
+            return Err(DomainError::InvalidRequest(format!(
+                "OIDC discovery at '{well_known}' returned HTTP {}",
+                resp.status()
+            )));
+        }
+
+        let doc: Value = resp.json().await.map_err(|e| {
+            DomainError::InvalidRequest(format!("invalid OIDC discovery JSON: {e}"))
+        })?;
+
+        let authorization_url = doc
+            .get("authorization_endpoint")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| {
+                DomainError::InvalidRequest(
+                    "OIDC discovery document missing 'authorization_endpoint'".to_string(),
+                )
+            })?
+            .to_string();
+        let token_url = doc
+            .get("token_endpoint")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| {
+                DomainError::InvalidRequest(
+                    "OIDC discovery document missing 'token_endpoint'".to_string(),
+                )
+            })?
+            .to_string();
+        let userinfo_url = doc
+            .get("userinfo_endpoint")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| {
+                DomainError::InvalidRequest(
+                    "OIDC discovery document missing 'userinfo_endpoint'".to_string(),
+                )
+            })?
+            .to_string();
+
+        Ok(DiscoveredOidcEndpoints {
+            authorization_url,
+            token_url,
+            userinfo_url,
+        })
+    }
+
     pub async fn list_public_providers(
         &self,
         org_slug: &str,
@@ -128,6 +225,8 @@ impl SsoService {
             ));
         }
 
+        let safe_redirect = sanitize_redirect_after(redirect_after)?;
+
         let raw_state = generate_random_token(32);
         let pkce_verifier = generate_random_token(48);
         let code_challenge = sha256_b64url(&pkce_verifier);
@@ -140,7 +239,7 @@ impl SsoService {
             provider_id: idp.id,
             pkce_verifier,
             nonce: nonce.clone(),
-            redirect_after,
+            redirect_after: safe_redirect,
             expires_at: now + Duration::minutes(10),
             used_at: None,
             created_at: now,
@@ -254,7 +353,12 @@ impl SsoService {
                 DomainError::Unauthorized("upstream SSO response missing access_token".to_string())
             })?;
 
-        // 2. Fetch upstream user profile
+        // 1b. Per OIDC Core §3.1.3.7: if upstream returns an id_token, verify nonce matches our SSO state
+        if let Some(id_token) = token_json.get("id_token").and_then(|v| v.as_str()) {
+            verify_upstream_id_token_nonce(id_token, &state_rec.nonce)?;
+        }
+
+        // 2. Fetch upstream user profile (including GitHub /user/emails verified fallback)
         let profile = self
             .fetch_external_profile(&idp, upstream_access_token)
             .await?;
@@ -346,16 +450,27 @@ impl SsoService {
                 DomainError::Unauthorized("upstream profile missing subject ('sub' or 'id')".to_string())
             })?;
 
-        let email = body
+        let mut email = body
             .get("email")
             .and_then(|v| v.as_str())
             .map(|s| s.trim().to_ascii_lowercase())
             .filter(|s| !s.is_empty());
 
-        let email_verified = body
+        let mut email_verified = body
             .get("email_verified")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+
+        // GitHub `/user` omits private emails and never includes `email_verified`.
+        // Query `/user/emails` (enabled by `user:email` scope) to resolve the primary verified address.
+        if idp.provider_type == ProviderType::Github && (email.is_none() || !email_verified) {
+            if let Some((gh_email, gh_verified)) =
+                self.fetch_github_verified_email(&idp.userinfo_url, access_token).await
+            {
+                email = Some(gh_email);
+                email_verified = gh_verified;
+            }
+        }
 
         let username = body
             .get("preferred_username")
@@ -377,6 +492,51 @@ impl SsoService {
             username,
             display_name,
         })
+    }
+
+    async fn fetch_github_verified_email(
+        &self,
+        userinfo_url: &str,
+        access_token: &str,
+    ) -> Option<(String, bool)> {
+        let emails_url = format!("{}/emails", userinfo_url.trim_end_matches('/'));
+        let resp = self
+            .http
+            .get(&emails_url)
+            .bearer_auth(access_token)
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await
+            .ok()?;
+
+        if !resp.status().is_success() {
+            return None;
+        }
+        let entries: Vec<Value> = resp.json().await.ok()?;
+
+        // Prefer primary + verified email, then any verified email
+        let pick = entries
+            .iter()
+            .find(|e| {
+                e.get("primary").and_then(|v| v.as_bool()) == Some(true)
+                    && e.get("verified").and_then(|v| v.as_bool()) == Some(true)
+            })
+            .or_else(|| {
+                entries
+                    .iter()
+                    .find(|e| e.get("verified").and_then(|v| v.as_bool()) == Some(true))
+            })?;
+
+        let addr = pick
+            .get("email")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())?;
+        let verified = pick
+            .get("verified")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        Some((addr, verified))
     }
 
     async fn resolve_or_provision_user(
@@ -536,4 +696,29 @@ impl SsoService {
 
         Ok((user, true, false))
     }
+}
+
+/// Verifies the `nonce` claim inside an upstream OIDC `id_token` received directly
+/// over TLS from the provider's token endpoint (OIDC Core §3.1.3.7).
+fn verify_upstream_id_token_nonce(id_token: &str, expected_nonce: &str) -> Result<(), DomainError> {
+    let parts: Vec<&str> = id_token.split('.').collect();
+    if parts.len() != 3 {
+        return Err(DomainError::Unauthorized(
+            "upstream SSO returned malformed id_token JWT".to_string(),
+        ));
+    }
+    let payload_bytes = URL_SAFE_NO_PAD.decode(parts[1]).map_err(|_| {
+        DomainError::Unauthorized("upstream SSO id_token payload is not valid base64url".to_string())
+    })?;
+    let claims: Value = serde_json::from_slice(&payload_bytes).map_err(|_| {
+        DomainError::Unauthorized("upstream SSO id_token payload is not valid JSON".to_string())
+    })?;
+    if let Some(nonce) = claims.get("nonce").and_then(|v| v.as_str()) {
+        if !constant_time_eq(nonce.as_bytes(), expected_nonce.as_bytes()) {
+            return Err(DomainError::Unauthorized(
+                "upstream SSO id_token nonce mismatch".to_string(),
+            ));
+        }
+    }
+    Ok(())
 }

@@ -17,6 +17,9 @@ use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use p256::elliptic_curve::sec1::ToEncodedPoint;
 use pkcs8::LineEnding;
 use rand::rngs::OsRng;
+use rsa::pkcs1::DecodeRsaPrivateKey;
+use rsa::traits::PublicKeyParts;
+use rsa::RsaPrivateKey;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::json;
@@ -419,9 +422,33 @@ fn generate_key_record(algorithm: SigningAlgorithm) -> Result<SigningKeyRecord, 
                 retired_at: None,
             })
         }
-        SigningAlgorithm::RS256 => Err(DomainError::InvalidRequest(
-            "auto-generation supports EdDSA and ES256; provide a PEM file for RS256".to_string(),
-        )),
+        SigningAlgorithm::RS256 => {
+            let private_key = RsaPrivateKey::new(&mut OsRng, 2048)
+                .map_err(|e| DomainError::Crypto(format!("RSA-2048 key generation failed: {e}")))?;
+            let pem = private_key
+                .to_pkcs8_pem(LineEnding::LF)
+                .map_err(|e| DomainError::Crypto(format!("RSA PKCS#8 PEM encoding failed: {e}")))?;
+            let n = URL_SAFE_NO_PAD.encode(private_key.n().to_bytes_be());
+            let e = URL_SAFE_NO_PAD.encode(private_key.e().to_bytes_be());
+            let public_jwk = json!({
+                "kty": "RSA",
+                "n": n,
+                "e": e,
+                "kid": kid,
+                "use": "sig",
+                "alg": "RS256"
+            });
+
+            Ok(SigningKeyRecord {
+                kid,
+                algorithm,
+                public_jwk,
+                private_key_pem: pem.to_string(),
+                active: true,
+                created_at: now,
+                retired_at: None,
+            })
+        }
     }
 }
 
@@ -492,7 +519,33 @@ fn load_pem_record(
             })
         }
         SigningAlgorithm::RS256 => {
-            anyhow::bail!("loading RS256 PEM directly is not enabled yet; use EdDSA or ES256")
+            let private_key = RsaPrivateKey::from_pkcs8_pem(pem)
+                .or_else(|_| RsaPrivateKey::from_pkcs1_pem(pem))
+                .context("failed to parse RSA private key PEM (PKCS#8 or PKCS#1)")?;
+            let pkcs8_pem = private_key
+                .to_pkcs8_pem(LineEnding::LF)
+                .context("failed to encode RSA PKCS#8 PEM")?;
+            let n = URL_SAFE_NO_PAD.encode(private_key.n().to_bytes_be());
+            let e = URL_SAFE_NO_PAD.encode(private_key.e().to_bytes_be());
+            let kid = configured_kid
+                .unwrap_or_else(|| format!("kw-{}", &sha256_b64url(&format!("{n}.{e}"))[..16]));
+            let public_jwk = json!({
+                "kty": "RSA",
+                "n": n,
+                "e": e,
+                "kid": kid,
+                "use": "sig",
+                "alg": "RS256"
+            });
+            Ok(SigningKeyRecord {
+                kid,
+                algorithm,
+                public_jwk,
+                private_key_pem: pkcs8_pem.to_string(),
+                active: true,
+                created_at: now,
+                retired_at: None,
+            })
         }
     }
 }
@@ -510,8 +563,12 @@ mod tests {
     }
 
     #[test]
-    fn eddsa_and_es256_sign_verify_roundtrip() {
-        for alg in [SigningAlgorithm::EdDSA, SigningAlgorithm::ES256] {
+    fn eddsa_es256_and_rs256_sign_verify_roundtrip() {
+        for alg in [
+            SigningAlgorithm::EdDSA,
+            SigningAlgorithm::ES256,
+            SigningAlgorithm::RS256,
+        ] {
             let record = generate_key_record(alg).unwrap();
             let loaded = compile_loaded_key(record).unwrap();
             let claims = TestClaims {

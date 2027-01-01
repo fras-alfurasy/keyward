@@ -14,7 +14,7 @@ default = ["sqlite", "ldap", "saml"]
 sqlite = ["sqlx/sqlite"]
 postgres = ["sqlx/postgres"]
 ldap = ["dep:ldap3"]
-saml = ["dep:rsa", "dep:flate2", "dep:quick-xml", "dep:x509-parser", "dep:rcgen"]
+saml = ["dep:flate2", "dep:quick-xml", "dep:x509-parser", "dep:rcgen"]
 
 [dependencies]
 # HTTP & Async
@@ -38,6 +38,7 @@ jsonwebtoken = "9"
 p256 = { version = "0.13", features = ["ecdsa", "pkcs8", "pem"] }
 pkcs8 = { version = "0.10", features = ["pem", "std"] }
 rand = "0.8"
+rsa = { version = "0.9", features = ["sha2", "pem"] }
 sha2 = "0.10"
 subtle = "2"
 totp-rs = { version = "5", features = ["otpauth", "gen_secret"] }
@@ -83,7 +84,6 @@ ldap3 = { version = "0.11", optional = true, default-features = false, features 
 flate2 = { version = "1", optional = true }
 quick-xml = { version = "0.37", optional = true }
 rcgen = { version = "0.13", optional = true, default-features = false, features = ["crypto", "ring", "pem"] }
-rsa = { version = "0.9", optional = true, features = ["sha2", "pem"] }
 x509-parser = { version = "0.16", optional = true }
 
 [dev-dependencies]
