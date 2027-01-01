@@ -3405,8 +3405,12 @@
             </div>
           </div>
           <div class="field">
-            <label class="field-label" for="d-idp-auth">Authorization URL (auto-filled for Google/GitHub/Microsoft)</label>
-            <input type="url" id="d-idp-auth" placeholder="Leave blank for preset" />
+            <label class="field-label" for="d-idp-issuer">Issuer URL (optional — auto-discovers Okta / Generic OIDC endpoints)</label>
+            <input type="url" id="d-idp-issuer" placeholder="https://dev-123456.okta.com/oauth2/default" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="d-idp-auth">Authorization URL (auto-filled for Google/GitHub/Microsoft or Issuer Discovery)</label>
+            <input type="url" id="d-idp-auth" placeholder="Leave blank for preset or discovery" />
           </div>
           <div class="field">
             <label class="field-label" for="d-idp-tok">Token URL</label>
@@ -3449,6 +3453,7 @@
                 name: drawer.querySelector("#d-idp-name").value.trim(),
                 client_id: drawer.querySelector("#d-idp-cid").value.trim(),
                 client_secret: drawer.querySelector("#d-idp-csec").value,
+                issuer_url: drawer.querySelector("#d-idp-issuer").value.trim() || null,
                 authorization_url: drawer.querySelector("#d-idp-auth").value.trim() || null,
                 token_url: drawer.querySelector("#d-idp-tok").value.trim() || null,
                 userinfo_url: drawer.querySelector("#d-idp-ui").value.trim() || null,

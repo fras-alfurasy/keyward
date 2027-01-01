@@ -609,7 +609,8 @@
         )
         .join("")}</div>`;
     }
-    div.innerHTML = `<strong>${esc(title)}</strong><p>${esc(text)}</p>${extra}`;
+    const formatted = esc(text).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+    div.innerHTML = `<strong>${esc(title)}</strong><p>${formatted}</p>${extra}`;
     feed.appendChild(div);
     div.querySelectorAll("[data-ai-buy]").forEach((b) => {
       b.addEventListener("click", () => sendAiPrompt(`Order ${b.dataset.aiBuy} for me`));
